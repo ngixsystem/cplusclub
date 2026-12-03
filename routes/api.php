@@ -16,4 +16,7 @@ Route::prefix('ext/v1')->group(function () {
     Route::get('/pcs', [\App\Http\Controllers\ExternalApiController::class, 'pcs'])->middleware(\App\Http\Middleware\ExternalApi::class.':pcs');
     Route::get('/shifts', [\App\Http\Controllers\ExternalApiController::class, 'shifts'])->middleware(\App\Http\Middleware\ExternalApi::class.':shifts');
     Route::get('/billing-logs', [\App\Http\Controllers\ExternalApiController::class, 'billingLogs'])->middleware(\App\Http\Middleware\ExternalApi::class.':billing');
+    Route::get('/members', [\App\Http\Controllers\ExternalApiController::class, 'membersSearch'])->middleware(\App\Http\Middleware\ExternalApi::class.':members');
+    Route::post('/members', [\App\Http\Controllers\ExternalApiController::class, 'membersCreate'])->middleware(\App\Http\Middleware\ExternalApi::class.':members');
+    Route::post('/members/{account}/bonus', [\App\Http\Controllers\ExternalApiController::class, 'membersBonus'])->middleware(\App\Http\Middleware\ExternalApi::class.':bonus');
 });

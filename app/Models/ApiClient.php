@@ -8,10 +8,12 @@ use Illuminate\Support\Str;
 
 class ApiClient extends Model
 {
-    public const SCOPES = ['pcs', 'shifts', 'billing'];
+    public const SCOPES = ['pcs', 'shifts', 'billing', 'members', 'bonus'];
+    /** Scopes that change data in the club's iCafeCloud. */
+    public const WRITE_SCOPES = ['members', 'bonus'];
 
     protected $hidden = ['token_hash'];
-    protected $casts = ['scopes' => 'array', 'last_used_at' => 'datetime', 'revoked_at' => 'datetime'];
+    protected $casts = ['scopes' => 'array', 'last_used_at' => 'datetime', 'revoked_at' => 'datetime', 'writes_paused_at' => 'datetime'];
 
     public function club(): BelongsTo { return $this->belongsTo(Club::class); }
 

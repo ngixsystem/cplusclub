@@ -25,9 +25,9 @@ class ExternalApiController extends Controller
         return ($local ? CarbonImmutable::parse($value, $tz) : CarbonImmutable::parse($value)->tz($tz))->toIso8601String();
     }
 
-    private static function json(array $body)
+    private static function json(array $body, int $status = 200)
     {
-        return response()->json($body, 200, [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return response()->json($body, $status, [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
     public function me(Request $r)
@@ -151,5 +151,43 @@ class ExternalApiController extends Controller
                 'history_from' => $state?->oldest_day,
             ],
         ]]);
+    }
+
+    /** GET /members?phone=998901234567 — exact phone match (to avoid duplicate accounts). */
+    public function membersSearch(Request $r, \App\Domain\Icafe\MemberWrites $w)
+    {
+        $club = $this->club($r);
+        if (! $club->icafe_license || ! $club->icafe_token) return ExternalApi::error('not_connected', 'Клуб не подключён к iCafeCloud.', 409);
+        $v = validator($r->query(), ['phone' => 'required|string|max:30']);
+        if ($v->fails() || ! \App\Domain\Icafe\MemberWrites::phoneKey($r->query('phone'))) return ExternalApi::error('invalid_phone', 'Укажите телефон, минимум 9 цифр.', 422);
+        try { $found = $w->findByPhone($club, (string) $r->query('phone')); }
+        catch (\Throwable) { return ExternalApi::error('upstream_unavailable', 'iCafeCloud не ответил, повторите позже.', 503); }
+        return self::json(['data' => $found, 'meta' => ['total' => count($found)]]);
+    }
+
+    /** POST /members {account, name, phone, idempotency_key?} → member_account + one-time password. */
+    public function membersCreate(Request $r, \App\Domain\Icafe\MemberWrites $w)
+    {
+        $club = $this->club($r);
+        if (! $club->icafe_license || ! $club->icafe_token) return ExternalApi::error('not_connected', 'Клуб не подключён к iCafeCloud.', 409);
+        $v = validator($r->all(), ['account' => ['required', 'string', 'regex:/^[A-Za-z0-9_.-]{3,30}$/'], 'name' => 'required|string|min:2|max:60',
+            'phone' => 'required|string|max:30', 'idempotency_key' => 'nullable|string|max:100']);
+        if ($v->fails()) return ExternalApi::error('invalid_request', $v->errors()->first(), 422);
+        if (! \App\Domain\Icafe\MemberWrites::phoneKey($r->input('phone'))) return ExternalApi::error('invalid_phone', 'Укажите телефон, минимум 9 цифр.', 422);
+        try { $res = $w->createMember($this->client($r), $club, $r->input('account'), trim($r->input('name')), $r->input('phone'), $r->input('idempotency_key'), $r->ip()); }
+        catch (\Throwable) { return ExternalApi::error('upstream_unavailable', 'iCafeCloud не ответил, повторите позже.', 503); }
+        return self::json($res['body'], $res['status']);
+    }
+
+    /** POST /members/{account}/bonus {amount, comment, idempotency_key} — limited, idempotent, notified. */
+    public function membersBonus(Request $r, string $account, \App\Domain\Icafe\MemberWrites $w)
+    {
+        $club = $this->club($r);
+        if (! $club->icafe_license || ! $club->icafe_token) return ExternalApi::error('not_connected', 'Клуб не подключён к iCafeCloud.', 409);
+        $v = validator(['account' => $account] + $r->all(), ['account' => ['required', 'string', 'regex:/^[A-Za-z0-9_.@-]{1,60}$/'], 'amount' => 'required|integer|min:1',
+            'comment' => 'required|string|min:1|max:120', 'idempotency_key' => 'required|string|min:8|max:100']);
+        if ($v->fails()) return ExternalApi::error('invalid_request', $v->errors()->first(), 422);
+        $res = $w->addBonus($this->client($r), $club, $account, (int) $r->input('amount'), trim($r->input('comment')), $r->input('idempotency_key'), $r->ip());
+        return self::json($res['body'], $res['status']);
     }
 }
