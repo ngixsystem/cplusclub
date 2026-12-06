@@ -2,6 +2,7 @@
 
 return [
     'telegram' => ['transport' => env('TELEGRAM_TRANSPORT', 'fake')],
+    'gotenberg' => ['url' => env('GOTENBERG_URL', 'http://gotenberg:3000')],
     // Self-hosted RustDesk (hbbs/hbbr on the VPS). The key is the server's public key, not a secret.
     'rustdesk' => [
         'host' => env('RUSTDESK_HOST', '2.24.162.21'),

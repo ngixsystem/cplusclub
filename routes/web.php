@@ -77,6 +77,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/clubs/{club}',[\App\Http\Controllers\AssetController::class,'updateClub']);
     Route::get('/reports',[\App\Http\Controllers\ReportController::class,'index']);
     Route::get('/reports/monthly',[\App\Http\Controllers\ReportController::class,'monthly']);
+    Route::get('/reports/monthly/pdf',[\App\Http\Controllers\ReportController::class,'deck'])->middleware('throttle:10,1');
     Route::get('/reports/export',[\App\Http\Controllers\ReportController::class,'export']);
     Route::post('/tickets/{ticket}/work',[\App\Http\Controllers\ReportController::class,'log']);
     Route::get('/updates',[\App\Http\Controllers\UpdatesController::class,'index']);

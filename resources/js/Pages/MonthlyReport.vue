@@ -39,7 +39,8 @@ const print = () => window.print();
         <select aria-label="Месяц" :value="report.month" @change="go({ month: ($event.target as HTMLSelectElement).value })">
           <option v-for="m in months" :key="m.value" :value="m.value">{{ m.label }}</option>
         </select>
-        <button type="button" @click="print">Сохранить PDF</button>
+        <a class="button" :href="`/reports/monthly/pdf?club_id=${report.club.id}&month=${report.month}`" download>Скачать презентацию PDF</a>
+        <button type="button" class="secondary" @click="print">Печать</button>
       </div>
     </div>
 

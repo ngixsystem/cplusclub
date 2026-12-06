@@ -6,7 +6,8 @@ class TelegramChannel extends Model {
     protected function casts():array {return ['bot_token'=>'encrypted','kinds'=>'array','enabled'=>'boolean'];}
 
     /** Kinds a channel receives without a separate checkbox: they follow the subscription they belong to. */
-    public const IMPLIED=['link_ticket'=>'link_down'];
+    public const IMPLIED=['link_ticket'=>'link_down','monthly_deck'=>'daily_digest'];
+    /** The monthly PDF presentation (with money) follows the owner's daily digest subscription. */
     /** Kinds that are only ever sent to the chat a ticket came from (payload channel_id). */
     public const DIRECT=['ticket_status','ticket_reply'];
 

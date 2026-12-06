@@ -17,6 +17,17 @@ class TelegramTransport {
         return ['ok'=>$r['ok'],'status'=>$r['status'],'message_id'=>(string)($r['result']['message_id']??'')];
     }
 
+    /** A file (the monthly PDF) with a short caption. */
+    public function sendDocument(TelegramChannel $channel,string $bytes,string $filename,string $caption):array {
+        if(TelegramApi::fake()) return ['ok'=>true,'status'=>200,'message_id'=>'fake-'.bin2hex(random_bytes(6))];
+        try {
+            $r=Http::connectTimeout(5)->timeout(60)->attach('document',$bytes,$filename,['Content-Type'=>'application/pdf'])
+                ->post('https://api.telegram.org/bot'.$channel->bot_token.'/sendDocument',['chat_id'=>$channel->chat_id,'caption'=>mb_substr($caption,0,1000)]);
+        } catch(\Throwable){ return ['ok'=>false,'status'=>null,'ambiguous'=>true]; }
+        if($r->status()===429) return ['ok'=>false,'status'=>429,'retry_after'=>max(1,min(86400,(int)$r->json('parameters.retry_after',60)))];
+        return ['ok'=>$r->successful()&&$r->json('ok')===true,'status'=>$r->status(),'message_id'=>(string)$r->json('result.message_id','')];
+    }
+
     /** @return array{ok:bool,bot?:string,chats?:list<array{id:string,title:string,type:string}>,error?:string} */
     public function chats(string $token):array {
         if(TelegramApi::fake()) return ['ok'=>true,'bot'=>'test_bot','chats'=>[['id'=>'-1001234567890','title'=>'Тестовая группа','type'=>'supergroup']]];

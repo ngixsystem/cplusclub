@@ -67,6 +67,12 @@ services:
       start_period: 90s
       timeout: 10s
       retries: 3
+  # Headless Chromium that turns the monthly report HTML into PDF. Internal only, JavaScript off.
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    command: [gotenberg, --api-timeout=90s, --chromium-disable-javascript=true, --log-level=warn]
+    restart: unless-stopped
+    mem_limit: 1g
   postgres:
     image: postgres:17.11
     environment:

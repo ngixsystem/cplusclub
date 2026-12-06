@@ -48,6 +48,9 @@ Schedule::call(function () {
         if (! $r['tickets']['created'] && ! $r['service']['visits'] && ! $r['monitoring']['link'] && ! $r['monitoring']['temperature']) continue;
         app(\App\Domain\Monitoring\EvaluateSample::class)->event($club->id, 'monthly_report', 'monthly-report:'.$club->id.':'.$month,
             ['month' => $month, 'message' => \App\Domain\Reports\MonthlyReport::telegram($r)."\n\nПодробный отчёт: ".rtrim(config('app.url'), '/').'/reports/monthly?club_id='.$club->id.'&month='.$month]);
+        // The full presentation (with money) for the owner's channel, as a PDF.
+        app(\App\Domain\Monitoring\EvaluateSample::class)->event($club->id, 'monthly_deck', 'monthly-deck:'.$club->id.':'.$month,
+            ['month' => $month, 'message' => '📊 '.$club->name.' · отчёт за '.mb_strtolower($r['label']).' — презентация во вложении.']);
     }
 })->name('monthly-reports')->monthlyOn(1, '04:07')->withoutOverlapping();
 Schedule::call(function () {

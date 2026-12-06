@@ -80,6 +80,24 @@ class ReportController extends Controller
         ]);
     }
 
+    /** The monthly presentation as PDF. Money slides only for roles that may see club finances. */
+    public function deck(Request $r)
+    {
+        abort_unless($r->user()->active, 403);
+        $d = $r->validate(['club_id' => 'required|integer|min:1', 'month' => ['required', 'regex:/^20\d{2}-(0[1-9]|1[0-2])$/']]);
+        $club = ClubAccess::filter(Club::query(), $r->user(), 'id')->whereKey($d['club_id'])->first();
+        abort_unless($club, 403);
+        abort_if($d['month'] > now($club->timezone ?: 'Asia/Tashkent')->format('Y-m'), 422);
+        $finance = in_array($r->user()->role, ['owner', 'lead', 'representative'], true);
+        $deck = app(\App\Domain\Reports\ClubDeck::class)->build($club, $d['month'], $finance);
+        $renderer = app(\App\Domain\Reports\DeckRenderer::class);
+        try { $pdf = $renderer->pdf($deck); }
+        catch (\Throwable $e) { report($e); return back()->with('error', 'PDF сейчас не формируется. Попробуйте через минуту.'); }
+        $name = $renderer::filename($deck);
+        return response($pdf, 200, ['Content-Type' => 'application/pdf', 'Cache-Control' => 'no-store',
+            'Content-Disposition' => "attachment; filename=\"report-{$d['month']}.pdf\"; filename*=UTF-8''".rawurlencode($name)]);
+    }
+
     public function index(Request $r)
     {
         [$f,$clubs,$equipment,$assignees]=$this->context($r);
