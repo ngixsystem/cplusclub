@@ -112,7 +112,7 @@ td.r,th.r{text-align:right}
     </div>
     <div class="card">
       <div class="k">Решено за 2 часа</div>
-      <div class="v">{{ $t['within_2h'] ?? '—' }}{{ $t['within_2h'] !== null ? '%' : '' }}{!! V::delta(($t['within_2h'] !== null && $sp['within_2h'] !== null) ? $t['within_2h'] - $sp['within_2h'] : null) !!}</div>
+      <div class="v">{{ $t['within_2h'] ?? '—' }}{{ $t['within_2h'] !== null ? '%' : '' }}{!! V::delta(($t['within_2h'] !== null && $sp['within_2h'] !== null) ? $t['within_2h'] - $sp['within_2h'] : null, true, ' п.п.') !!}</div>
       <div class="n">обычное время решения — {{ \App\Domain\Reports\MonthlyReport::minutes($t['median_resolve']) }}</div>
     </div>
     <div class="card">
@@ -180,9 +180,15 @@ td.r,th.r{text-align:right}
       <div class="card">
         <div class="k">Способы оплаты</div>
         @php $parts = [['label' => 'Наличные', 'value' => $f['cash'], 'color' => V::CAT[0]], ['label' => 'Карта', 'value' => $f['card'], 'color' => V::CAT[1]], ['label' => 'QR', 'value' => $f['qr'], 'color' => V::CAT[2]]]; $psum = max(1, $f['cash'] + $f['card'] + $f['qr']); @endphp
+        @if(count(array_filter($parts, fn ($p) => $p['value'] > 0)) > 1)
         <div style="margin-top:16px">{!! V::split($parts, 420) !!}</div>
         <div class="legend">@foreach($parts as $p)<span><i style="background:{{ $p['color'] }}"></i>{{ $p['label'] }} · {{ round($p['value'] * 100 / $psum) }}%</span>@endforeach</div>
         <div class="n" style="margin-top:14px">@foreach($parts as $p){{ $p['label'] }}: {{ V::num($p['value']) }} {{ $cur }}@if(!$loop->last) · @endif @endforeach</div>
+        @else
+        @php $only = collect($parts)->firstWhere(fn ($p) => $p['value'] > 0); @endphp
+        <div class="v" style="font-size:24px;margin-top:12px">{{ $only ? $only['label'] : '—' }} · 100%</div>
+        <div class="n">В iCafeCloud вся выручка за месяц отмечена как «{{ $only ? mb_strtolower($only['label']) : '—' }}». Если гости платят и картой или QR, операторам стоит отмечать способ оплаты — тогда здесь появится разбивка.</div>
+        @endif
       </div>
       <div class="card">
         <div class="k">Контроль кассы</div>

@@ -27,7 +27,11 @@ final class DeckView
     {
         if ($v === null) return '—';
         $a = abs((float) $v);
-        if ($a >= 1_000_000) return rtrim(rtrim(number_format($v / 1_000_000, $a >= 100_000_000 ? 0 : 1, ',', ' '), '0'), ',').' млн';
+        if ($a >= 1_000_000) {
+            $txt = number_format($v / 1_000_000, $a >= 100_000_000 ? 0 : 1, ',', ' ');
+            if (str_contains($txt, ',')) $txt = rtrim(rtrim($txt, '0'), ',');
+            return $txt.' млн';
+        }
         if ($a >= 10_000) return number_format($v / 1000, 0, ',', ' ').' тыс';
         return number_format((float) $v, 0, ',', ' ');
     }

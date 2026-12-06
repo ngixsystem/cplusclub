@@ -43,6 +43,9 @@ class ReportDeckTest extends TestCase
         $this->assertSame(700_000.0, collect($deck['finance']['days'])->firstWhere('date', '2026-11-05')['total']);
         $this->assertSame('Выручка выросла на 20% к прошлому месяцу.', $deck['insights'][0]['text']);
         $this->assertNull(app(ClubDeck::class)->build($this->club, '2026-11', false)['finance']);
+        $this->assertSame('260 млн', \App\Domain\Reports\DeckView::short(259_941_268));
+        $this->assertSame('11,1 млн', \App\Domain\Reports\DeckView::short(11_127_000));
+        $this->assertSame('3 млн', \App\Domain\Reports\DeckView::short(3_000_000));
         $html = app(\App\Domain\Reports\DeckRenderer::class)->html($deck);
         $this->assertStringContainsString('Выручка по дням', $html);
         $this->assertStringContainsString('1 200 000', $html);

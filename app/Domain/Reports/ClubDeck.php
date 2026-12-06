@@ -178,7 +178,7 @@ final class ClubDeck
         }
         if ($d['service']['top']) {
             $t = $d['service']['top'][0];
-            if ($t['tickets'] + $t['alerts'] >= 3) $out[] = ['tone' => 'warn', 'text' => $t['name'].' — самый проблемный ПК месяца: заявок '.$t['tickets'].', тревог '.$t['alerts'].'. Кандидат на диагностику.'];
+            if ($t['tickets'] + $t['alerts'] >= 3) $out[] = ['tone' => 'warn', 'text' => (ctype_digit((string) $t['name']) ? 'ПК ' : '').$t['name'].' — самый проблемный ПК месяца: заявок '.$t['tickets'].', тревог '.$t['alerts'].'. Кандидат на диагностику.'];
         }
         return array_slice($out, 0, 6);
     }
