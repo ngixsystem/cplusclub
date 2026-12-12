@@ -3,10 +3,12 @@ import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import { Copy, Gamepad2, RefreshCw, Server } from 'lucide-vue-next';
 
-type Game = { id: number; app_id: number; name: string; installed: string | null; latest: string | null; state: string; error: string | null; updated_at: string | null; minutes: number | null; requested: boolean };
-type GServer = { id: number; club_id: number; name: string; hostname: string | null; last_seen_at: string | null; online: boolean; games: Game[] };
+type Game = { id: number; app_id: number | null; source: string; name: string; installed: string | null; latest: string | null; state: string; error: string | null; updated_at: string | null; minutes: number | null; requested: boolean };
+type Launcher = { key: string; name: string; running: boolean; auto_update: boolean | null };
+type GServer = { id: number; club_id: number; name: string; hostname: string | null; launchers: Launcher[]; last_seen_at: string | null; online: boolean; games: Game[] };
 const props = defineProps<{ servers: GServer[]; clubs: { id: number; name: string }[]; canManage: boolean; install: { club_id: number; command: string } | null }>();
 
+const sources: Record<string, string> = { steam: 'Steam', riot: 'Riot Client', lesta: 'Lesta Game Center', wargaming: 'Wargaming Game Center' };
 const clubName = (id: number) => props.clubs.find(c => c.id === id)?.name ?? '';
 const states: Record<string, [string, string]> = {
   ok: ['Актуальна', 'success'], outdated: ['Есть обновление', 'warning'], updating: ['Обновляется…', 'info'], failed: ['Ошибка', 'danger'], unknown: ['Нет данных', ''],
@@ -33,7 +35,7 @@ const hasAny = computed(() => props.servers.length > 0);
     <div class="gs-head">
       <div>
         <h2><Gamepad2 aria-hidden="true" />Игры на сервере клуба</h2>
-        <p>Скрипт на игровом сервере сам обновляет Steam-игры через SteamCMD, как только выходит новая сборка, и отчитывается сюда. О каждом обновлении приходит сообщение в Telegram-группу клуба.</p>
+        <p>Скрипт на игровом сервере сам обновляет Steam-игры через SteamCMD, как только выходит новая сборка. Valorant и танки обновляют их лаунчеры — скрипт держит лаунчеры запущенными и следит за версиями. О каждом обновлении приходит сообщение в Telegram-группу клуба.</p>
       </div>
       <div v-if="hasAny" class="seg" role="tablist">
         <button type="button" :class="{ on: filter === 'all' }" @click="filter = 'all'">Все</button>
@@ -56,19 +58,25 @@ const hasAny = computed(() => props.servers.length > 0);
         <span class="srv-count">{{ counts(s).total }} игр<template v-if="counts(s).attention"> · <b>{{ counts(s).attention }}</b> требуют внимания</template></span>
         <button v-if="canManage" type="button" class="button ghost small" @click="revoke(s)">Отключить</button>
       </div>
+      <div v-if="s.launchers.length" class="launchers">
+        <span v-for="l in s.launchers" :key="l.key" class="lchip" :class="{ off: !l.running || l.auto_update === false }" :title="!l.running ? 'Лаунчер не запущен — его игры не обновляются' : l.auto_update === false ? 'В лаунчере выключено автообновление' : 'Запущен, обновляет игры сам'">
+          <i aria-hidden="true"></i>{{ l.name }} · {{ !l.running ? 'не запущен' : l.auto_update === false ? 'автообновление выключено' : 'работает' }}
+        </span>
+      </div>
       <p v-if="!s.games.length" class="muted">Скрипт ещё не прислал список игр. Он отчитывается каждые 3 минуты после того, как в config.json указаны библиотеки Steam.</p>
       <div v-else class="table-scroll">
         <table>
-          <thead><tr><th>Игра</th><th>Статус</th><th class="num">Сборка на сервере</th><th class="num">В Steam</th><th>Последнее обновление</th><th></th></tr></thead>
+          <thead><tr><th>Игра</th><th>Статус</th><th class="num">Версия на сервере</th><th class="num">Последняя</th><th>Последнее обновление</th><th></th></tr></thead>
           <tbody>
             <tr v-for="g in view(s)" :key="g.id">
-              <td><b>{{ g.name }}</b><small class="app">{{ g.app_id }}</small></td>
+              <td><b>{{ g.name }}</b><small class="app">{{ sources[g.source] ?? g.source }}<template v-if="g.source === 'steam' && g.app_id"> · {{ g.app_id }}</template></small></td>
               <td><span class="badge" :data-tone="(states[g.state] ?? states.unknown)[1]">{{ (states[g.state] ?? states.unknown)[0] }}</span><small v-if="g.error" class="err">{{ g.error }}</small></td>
               <td class="num tabular">{{ g.installed ?? '—' }}</td>
               <td class="num tabular">{{ g.latest ?? '—' }}</td>
               <td>{{ ago(g.updated_at) }}<small v-if="g.updated_at && g.minutes !== null" class="muted"> · {{ g.minutes < 1 ? '<1' : Math.round(g.minutes) }} мин</small></td>
               <td class="act">
-                <span v-if="g.state === 'updating'" class="muted">Идёт…</span><span v-else-if="g.requested" class="muted">Запрошено</span>
+                <span v-if="g.source !== 'steam'" class="muted" title="Эту игру обновляет её лаунчер">Лаунчер</span>
+                <span v-else-if="g.state === 'updating'" class="muted">Идёт…</span><span v-else-if="g.requested" class="muted">Запрошено</span>
                 <button v-else type="button" class="button ghost small" :title="g.state === 'ok' ? 'Проверить файлы игры и докачать, если чего-то не хватает' : 'Обновить сейчас'" @click="update(g)"><RefreshCw aria-hidden="true" />{{ g.state === 'ok' ? 'Проверить' : 'Обновить' }}</button>
               </td>
             </tr>
@@ -103,9 +111,13 @@ const hasAny = computed(() => props.servers.length > 0);
 .srv-icon.on { background:var(--success-bg); color:var(--success) } .srv-icon svg { width:18px; height:18px }
 .srv-title { flex:1; display:flex; flex-direction:column; min-width:200px } .srv-title small { color:var(--muted) }
 .srv-count { color:var(--muted); font-size:13px }
+.launchers { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 10px 48px }
+.lchip { display:inline-flex; align-items:center; gap:6px; font-size:12.5px; padding:4px 10px; border-radius:20px; background:var(--success-bg); color:var(--success) }
+.lchip i { width:7px; height:7px; border-radius:50%; background:currentColor }
+.lchip.off { background:var(--error-bg); color:var(--error) }
 .app { display:block; color:var(--subtle); font-size:11.5px }
 .err { display:block; color:var(--error); font-size:12px; margin-top:3px; max-width:360px }
-.num { text-align:right } .act { text-align:right; white-space:nowrap }
+.num { text-align:right; white-space:nowrap } .act { text-align:right; white-space:nowrap }
 .act button { display:inline-flex; gap:5px; align-items:center } .act svg { width:14px; height:14px }
 .badge[data-tone=danger] { color:var(--error); background:var(--error-bg); border-color:transparent }
 .issue { display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-top:16px; padding-top:14px; border-top:1px solid var(--border) }

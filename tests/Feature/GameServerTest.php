@@ -84,4 +84,31 @@ class GameServerTest extends TestCase
         $this->actingAs($owner)->post('/clubs/'.$this->spot->id.'/game-servers/'.$this->server->id.'/revoke');
         $this->withToken($this->token)->getJson('/api/v1/games/config')->assertUnauthorized();
     }
+
+    public function test_launcher_games_and_launcher_status(): void
+    {
+        $this->report(['complete' => true, 'launchers' => [
+            ['key' => 'riot', 'name' => 'Riot Client', 'running' => false, 'auto_update' => false],
+            ['key' => 'lesta', 'name' => 'Lesta Game Center', 'running' => true, 'auto_update' => null],
+        ], 'games' => [
+            ['source' => 'steam', 'key' => '730', 'app_id' => 730, 'name' => 'Counter-Strike 2', 'build' => '1', 'latest' => '1', 'state' => 'ok'],
+            ['source' => 'riot', 'key' => 'valorant', 'name' => 'VALORANT', 'build' => '9.11.0.2781543', 'latest' => '09.12.00.2790000', 'state' => 'outdated', 'error' => 'Riot Client не запущен — Valorant не обновится.'],
+            ['source' => 'lesta', 'key' => 'MT.RU.PRODUCTION', 'name' => 'Мир танков', 'build' => '1.47.0.8829', 'latest' => '1.47.0.8900', 'state' => 'updating'],
+        ]])->assertOk();
+        $this->assertSame(3, DB::table('server_games')->count());
+        $tanks = DB::table('server_games')->where('source', 'lesta')->first();
+        $this->assertNull($tanks->app_id);
+
+        $this->report(['complete' => true, 'games' => [
+            ['source' => 'lesta', 'key' => 'MT.RU.PRODUCTION', 'name' => 'Мир танков', 'build' => '1.47.0.8900', 'latest' => '1.47.0.8900', 'state' => 'ok'],
+        ], 'events' => [['source' => 'lesta', 'key' => 'MT.RU.PRODUCTION', 'ok' => true, 'from' => '1.47.0.8829', 'to' => '1.47.0.8900']]])->assertOk();
+        $this->assertSame(1, DB::table('server_games')->count());
+        $this->assertStringContainsString('Мир танков обновлена', json_decode(DB::table('outbox_events')->where('kind', 'game_update')->value('payload'))->message);
+
+        $eng = User::factory()->create(['role' => 'specialist']); $eng->clubs()->attach($this->spot);
+        $this->actingAs($eng)->post('/server-games/'.$tanks->id.'/update')->assertStatus(422);
+        $owner = User::factory()->create(['role' => 'owner']);
+        $this->actingAs($owner)->get('/updates')->assertInertia(fn ($p) => $p->where('gameServers.0.launchers.0.name', 'Riot Client')->where('gameServers.0.launchers.0.running', false)
+            ->where('gameServers.0.games.0.source', 'lesta'));
+    }
 }

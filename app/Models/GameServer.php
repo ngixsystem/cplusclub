@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
 class GameServer extends Model
 {
     protected $hidden = ['token_hash'];
-    protected $casts = ['last_seen_at' => 'datetime', 'revoked_at' => 'datetime'];
+    protected $casts = ['last_seen_at' => 'datetime', 'revoked_at' => 'datetime', 'launchers' => 'array'];
 
     /** @return array{0: self, 1: string} the server and its plain token, shown once. */
     public static function issue(int $clubId, string $name): array

@@ -17,6 +17,10 @@
 #   4) Проверка без обновления:  powershell -ExecutionPolicy Bypass -File C:\ProgramData\CClubSteamUpdate\steam-autoupdate.ps1 -DryRun
 #
 # Дальше задача «C+CLub Steam AutoUpdate» запускается сама: при старте Windows и каждые N минут.
+#
+# Valorant (Riot Client), Мир танков (Lesta Game Center) и World of Tanks (Wargaming Game Center)
+# обновляют их лаунчеры, команды для обновления у них нет. Скрипт держит эти лаунчеры запущенными
+# (задача «C+CLub Launchers» под пользователем сервера) и следит за версиями игр.
 # Журнал: C:\ProgramData\CClubSteamUpdate\logs
 
 param(
@@ -24,7 +28,8 @@ param(
     [switch]$Install,     # установить SteamCMD, config.json и задачу в планировщике
     [switch]$Uninstall,   # удалить задачу из планировщика (файлы остаются)
     [switch]$DryRun,      # только показать, каким играм нужно обновление
-    [switch]$Force        # прогнать SteamCMD по всем играм (с учётом onlyApps), даже если сборка совпадает
+    [switch]$Force,       # прогнать SteamCMD по всем играм (с учётом onlyApps), даже если сборка совпадает
+    [switch]$Launchers    # запустить лаунчеры, если они закрыты (так работает задача «C+CLub Launchers»)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,6 +39,8 @@ $Home_   = Join-Path $env:ProgramData 'CClubSteamUpdate'
 $CfgPath = Join-Path $Home_ 'config.json'
 $LogDir  = Join-Path $Home_ 'logs'
 $TaskName = 'C+CLub Steam AutoUpdate'
+$LauncherTask = 'C+CLub Launchers'
+$LauncherNames = @{ riot = 'Riot Client'; lesta = 'Lesta Game Center'; wargaming = 'Wargaming Game Center' }
 $Api = '__API__'      # адрес C+CLub; подставляется сервером при скачивании
 $Utf8 = New-Object Text.UTF8Encoding $false
 $Utf8Bom = New-Object Text.UTF8Encoding $true
@@ -47,6 +54,27 @@ function Write-Log([string]$msg, [string]$level = 'INFO') {
 
 function Test-Admin {
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Лаунчеры на сервере: Riot Client по записи Riot, Game Center'ы Lesta и Wargaming — в папках GameCenter
+# на дисках (до 2 уровней вглубь) и в ProgramData.
+function Find-Launchers {
+    $r = [ordered]@{}
+    try {
+        $ri = Get-Content (Join-Path $env:ProgramData 'Riot Games\RiotClientInstalls.json') -Raw | ConvertFrom-Json
+        $p = ([string]$ri.rc_default) -replace '/', '\'
+        if ($p -and (Test-Path -LiteralPath $p)) { $r.riot = $p }
+    } catch {}
+    $dirs = @()
+    foreach ($d in (Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })) {
+        $dirs += Get-ChildItem $d.Root -Directory -Depth 2 -Filter 'GameCenter' -ErrorAction SilentlyContinue
+    }
+    $dirs += @((Join-Path $env:ProgramData 'Wargaming.net\GameCenter'), (Join-Path $env:ProgramData 'Lesta\GameCenter')) | Where-Object { Test-Path $_ } | ForEach-Object { Get-Item $_ }
+    foreach ($dir in $dirs) {
+        if (-not $r.Contains('wargaming') -and (Test-Path (Join-Path $dir.FullName 'wgc.exe'))) { $r.wargaming = Join-Path $dir.FullName 'wgc.exe' }
+        if (-not $r.Contains('lesta') -and (Test-Path (Join-Path $dir.FullName 'lgc.exe'))) { $r.lesta = Join-Path $dir.FullName 'lgc.exe' }
+    }
+    return $r
 }
 
 # ---------------------------------------------------------------- установка
@@ -97,11 +125,15 @@ if ($Install) {
             server           = ''               # адрес C+CLub (заполняется при установке с токеном)
             token            = ''
             scriptSha        = ''
+            launchers        = (Find-Launchers) # Riot Client, Lesta и Wargaming Game Center на этом сервере
+            keepLaunchersRunning = $true        # запускать лаунчеры, если они закрыты
         }
         [IO.File]::WriteAllText($CfgPath, ($cfg | ConvertTo-Json -Depth 4), $Utf8)
     }
     $c = Get-Content $CfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($k in 'server', 'token', 'scriptSha') { if (-not $c.PSObject.Properties[$k]) { $c | Add-Member $k '' } }
+    if (-not $c.PSObject.Properties['launchers']) { $c | Add-Member launchers ([pscustomobject](Find-Launchers)) }
+    if (-not $c.PSObject.Properties['keepLaunchersRunning']) { $c | Add-Member keepLaunchersRunning $true }
     if ($Token) { $c.token = $Token; $c.server = $Api }
     if ($scriptSha) { $c.scriptSha = $scriptSha }
     [IO.File]::WriteAllText($CfgPath, ($c | ConvertTo-Json -Depth 4), $Utf8)
@@ -119,6 +151,21 @@ if ($Install) {
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Force | Out-Null
 
+    # Лаунчеры — обычные программы с окном: их держит запущенными задача под пользователем,
+    # который сейчас вошёл на сервер (на сервере клуба он должен оставаться в системе).
+    $found = @($c.launchers.PSObject.Properties | Where-Object { $_.Value })
+    if ($found.Count) {
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $la = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Launchers' -f $self)
+        $lt = @((New-ScheduledTaskTrigger -AtLogOn -User $me),
+                (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)))
+        $lp = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
+        $ls = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName $LauncherTask -Action $la -Trigger $lt -Settings $ls -Principal $lp -Force | Out-Null
+        Write-Host ("Лаунчеры: {0}. Их держит запущенными задача «{1}» под пользователем {2}." -f (($found | ForEach-Object { $LauncherNames[$_.Name] }) -join ', '), $LauncherTask, $me)
+        Write-Host 'Войдите в каждом лаунчере в аккаунт и включите автообновление игр (в Riot Client: Настройки → VALORANT → Автообновление).' -ForegroundColor Yellow
+    }
+
     Write-Host ''
     Write-Host "Готово. Задача «$TaskName» проверяет обновления каждые $interval мин." -ForegroundColor Green
     if ($c.token) { Write-Host 'Сервер подключён к C+CLub: список игр появится в разделе «Обновления» после первой проверки.' }
@@ -132,13 +179,32 @@ if ($Install) {
 
 if ($Uninstall) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Write-Host "Задача «$TaskName» удалена. Файлы остались в $Home_."
+    Unregister-ScheduledTask -TaskName $LauncherTask -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host "Задачи «$TaskName» и «$LauncherTask» удалены. Файлы остались в $Home_."
     return
 }
 
 # ---------------------------------------------------------------- проверка и обновление
 if (-not (Test-Path $CfgPath)) { throw "Нет $CfgPath. Сначала запустите скрипт с -Install." }
 $cfg = Get-Content $CfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+
+# ---------------------------------------------------------------- сторож лаунчеров (в сеансе пользователя)
+if ($Launchers) {
+    if ($cfg.PSObject.Properties['keepLaunchersRunning'] -and -not $cfg.keepLaunchersRunning) { return }
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    foreach ($l in @($cfg.launchers.PSObject.Properties)) {
+        $exe = [string]$l.Value
+        if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { continue }
+        $proc = [IO.Path]::GetFileNameWithoutExtension($exe)
+        if (Get-Process $proc -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) { continue }
+        try {
+            Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -WindowStyle Minimized
+            Write-Log ("{0} был закрыт — запустил снова, чтобы он обновлял игры." -f $LauncherNames[$l.Name])
+        } catch { Write-Log ("Не удалось запустить {0}: {1}" -f $LauncherNames[$l.Name], $_.Exception.Message) 'WARN' }
+    }
+    return
+}
+
 $steamcmd = [string]$cfg.steamcmd
 if (-not (Test-Path $steamcmd)) { throw "Не найден SteamCMD: $steamcmd" }
 
@@ -196,16 +262,105 @@ try {
             if (-not $id) { continue }
             if ($only.Count -and $only -notcontains $id -and $forced -notcontains $id) { continue }
             if ($skip -contains $id) { continue }
-            $games += [pscustomobject]@{ Id = $id; Name = (Get-AcfValue $t 'name'); InstallDir = (Get-AcfValue $t 'installdir');
+            $games += [pscustomobject]@{ Source = 'steam'; Key = $id; Id = $id; Name = (Get-AcfValue $t 'name'); InstallDir = (Get-AcfValue $t 'installdir');
                 Build = (Get-AcfValue $t 'buildid'); Manifest = $f.FullName; Library = $lib; Latest = $null; State = 'unknown'; Error = $null }
         }
     }
-    if (-not $games.Count) { Write-Log 'Игр для проверки не найдено.' 'WARN'; return }
+    # ---- игры лаунчеров: Valorant (Riot), танки Lesta и Wargaming
+    $launcherStatus = @()
+    $other = @()
+    $lc = $null
+    if ($cfg.PSObject.Properties['launchers']) { $lc = $cfg.launchers }
+    function Test-Running([string]$exe) {
+        if (-not $exe) { return $false }
+        return [bool](Get-Process ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue)
+    }
+    if ($lc -and $lc.PSObject.Properties['riot'] -and $lc.riot) {
+        $running = Test-Running $lc.riot
+        $auto = $null
+        $yaml = Join-Path $env:ProgramData 'Riot Games\Metadata\valorant.live\valorant.live.product_settings.yaml'
+        if (Test-Path $yaml) {
+            $y = [IO.File]::ReadAllText($yaml)
+            $auto = $y -match 'auto_patching_enabled_by_player:\s*true'
+            $m = [regex]::Match($y, 'product_install_full_path:\s*"([^"]+)"')
+            $exe = if ($m.Success) { Join-Path ($m.Groups[1].Value -replace '/', '\') 'ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe' } else { $null }
+            if ($exe -and (Test-Path -LiteralPath $exe)) {
+                $vi = (Get-Item -LiteralPath $exe).VersionInfo
+                $localText = (@($vi.ProductVersion, $vi.FileVersion) | Where-Object { $_ }) -join ' '
+                $localCl = ([regex]::Matches($localText, '\d{5,}') | ForEach-Object { $_.Value } | Select-Object -Last 1)
+                $g = [pscustomobject]@{ Source = 'riot'; Key = 'valorant'; Name = 'VALORANT'; Build = $null; Latest = $null; State = 'unknown'; Error = $null }
+                $g.Build = if ($vi.FileVersion) { [string]$vi.FileVersion } else { 'файл от ' + (Get-Item -LiteralPath $exe).LastWriteTime.ToString('dd.MM.yyyy') }
+                try {
+                    # Последняя версия — по справочнику valorant-api.com (сторонний, не Riot).
+                    $v = (Invoke-RestMethod 'https://valorant-api.com/v1/version' -TimeoutSec 20 -UseBasicParsing).data
+                    $g.Latest = [string]$v.version
+                    $remoteCl = ([regex]::Matches(([string]$v.version + ' ' + [string]$v.riotClientVersion), '\d{5,}') | ForEach-Object { $_.Value } | Select-Object -Last 1)
+                    if ($localCl -and $remoteCl) { if ($localCl -eq $remoteCl) { $g.State = 'ok' } elseif ($running) { $g.State = 'updating' } else { $g.State = 'outdated' } }
+                } catch { Write-Log ('VALORANT: не удалось узнать последнюю версию — ' + $_.Exception.Message) 'WARN' }
+                if (-not $running) { $g.Error = 'Riot Client не запущен — Valorant не обновится.' }
+                elseif ($auto -eq $false) { $g.Error = 'В Riot Client выключено автообновление Valorant: Настройки → VALORANT → включить автообновление.' }
+                $other += $g
+            }
+        }
+        $launcherStatus += @{ key = 'riot'; name = 'Riot Client'; running = $running; auto_update = $auto }
+    }
+    $tankNames = @{ 'MT.RU.PRODUCTION' = 'Мир танков'; 'MT.PT.PRODUCTION' = 'Мир танков · общий тест'; 'WOT.EU.PRODUCTION' = 'World of Tanks (EU)';
+        'WOT.NA.PRODUCTION' = 'World of Tanks (NA)'; 'WOT.ASIA.PRODUCTION' = 'World of Tanks (Asia)'; 'WOWS.WW.PRODUCTION' = 'World of Warships'; 'MK.RU.PRODUCTION' = 'Мир кораблей' }
+    foreach ($src in 'lesta', 'wargaming') {
+        if (-not ($lc -and $lc.PSObject.Properties[$src] -and $lc.$src)) { continue }
+        $exe = [string]$lc.$src
+        $running = Test-Running $exe
+        $auto = $null
+        $prefs = Join-Path (Split-Path $exe) 'preferences.xml'
+        if (Test-Path $prefs) {
+            $m = [regex]::Match([IO.File]::ReadAllText($prefs), '(?i)<[a-z_]*auto_?update[a-z_]*>\s*(true|false|0|1)\s*<')
+            if ($m.Success) { $auto = $m.Groups[1].Value -in @('true', '1') }
+        }
+        $launcherStatus += @{ key = $src; name = $LauncherNames[$src]; running = $running; auto_update = $auto }
+        # Игры лежат рядом с папкой GameCenter: <…>\Lesta Games\World_of_Tanks и т.п.
+        foreach ($dir in Get-ChildItem (Split-Path (Split-Path $exe)) -Directory -ErrorAction SilentlyContinue) {
+            $info = Join-Path $dir.FullName 'game_info.xml'
+            if (-not (Test-Path $info)) { continue }
+            $t = [IO.File]::ReadAllText($info)
+            $id = [regex]::Match($t, '<id>\s*([^<\s]+)\s*</id>').Groups[1].Value
+            $ver = [regex]::Match($t, '<version name="client" installed="([^"]*)" available="([^"]*)"')
+            if (-not $id -or -not $ver.Success) { continue }
+            $g = [pscustomobject]@{ Source = $src; Key = $id; Name = $(if ($tankNames[$id]) { $tankNames[$id] } else { $id }); Build = $ver.Groups[1].Value; Latest = $ver.Groups[2].Value; State = 'ok'; Error = $null }
+            if ($g.Build -ne $g.Latest) { $g.State = $(if ($running) { 'updating' } else { 'outdated' }) }
+            if (-not $running) {
+                $g.Error = $LauncherNames[$src] + ' не запущен — новые версии не проверяются и не скачиваются.'
+                if ($g.State -eq 'ok') { $g.State = 'unknown' }
+            } elseif ($auto -eq $false) { $g.Error = 'В ' + $LauncherNames[$src] + ' выключено автообновление игр.' }
+            $other += $g
+        }
+    }
+
+    # Версия игры лаунчера изменилась с прошлой проверки — значит, она обновилась: сообщаем в C+CLub.
+    $statePath = Join-Path $Home_ 'state.json'
+    $prev = @{}
+    try { (Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $prev[$_.Name] = [string]$_.Value } } catch {}
+    $launcherEvents = @()
+    $now_ = @{}
+    foreach ($g in $other) {
+        $k = $g.Source + ':' + $g.Key
+        $now_[$k] = $g.Build
+        if ($prev.ContainsKey($k) -and $prev[$k] -and $g.Build -and $prev[$k] -ne $g.Build) {
+            Write-Log ("{0} обновлена лаунчером: {1} → {2}" -f $g.Name, $prev[$k], $g.Build)
+            $launcherEvents += @{ source = $g.Source; key = $g.Key; ok = $true; from = $prev[$k]; to = $g.Build }
+        }
+    }
+    if (-not $DryRun) { [IO.File]::WriteAllText($statePath, ($now_ | ConvertTo-Json), $Utf8) }
+    foreach ($g in $other) { if ($g.State -ne 'ok' -or $g.Error) { Write-Log ("{0}: {1} → {2}. {3}" -f $g.Name, $g.Build, $g.Latest, $g.Error) } }
+
+    if (-not $games.Count -and -not $other.Count) { Write-Log 'Игр для проверки не найдено.' 'WARN'; return }
 
     function Send-Report($events, [bool]$complete) {
         if (-not $linked -or $DryRun) { return }
-        $list = @($games | ForEach-Object { @{ app_id = [int]$_.Id; name = $_.Name; build = $_.Build; latest = $_.Latest; state = $_.State; error = $_.Error } })
-        try { Invoke-CClub 'POST' 'report' @{ games = $list; events = @($events); complete = $complete } | Out-Null }
+        $list = @(@($games) + @($other) | ForEach-Object {
+            $item = @{ source = $_.Source; key = [string]$_.Key; name = $_.Name; build = $_.Build; latest = $_.Latest; state = $_.State; error = $_.Error }
+            if ($_.Source -eq 'steam') { $item.app_id = [int]$_.Id }
+            $item })
+        try { Invoke-CClub 'POST' 'report' @{ games = $list; events = @($events); complete = $complete; launchers = @($launcherStatus) } | Out-Null }
         catch { Write-Log ('Не удалось отправить отчёт в C+CLub: ' + $_.Exception.Message) 'WARN' }
     }
 
@@ -230,8 +385,8 @@ try {
         if ($g.State -eq 'outdated' -or $Force -or $forced -contains $g.Id) { $todo += $g }
     }
     if (-not $todo.Count) {
-        if ($DryRun) { Write-Log ("Все {0} игр в актуальной версии." -f $games.Count) }
-        Send-Report @() $true
+        if ($DryRun) { Write-Log ("Все {0} Steam-игр в актуальной версии." -f $games.Count) }
+        Send-Report $launcherEvents $true
         return
     }
 
@@ -245,7 +400,7 @@ try {
         Write-Log 'На сервере запущен клиент Steam. Если он тоже обновляет эту библиотеку, они будут мешать друг другу — отключите в нём автообновление или закройте его.' 'WARN'
     }
     foreach ($g in $todo) { $g.State = 'updating' }
-    Send-Report @() $false
+    Send-Report $launcherEvents $false
 
     $events = @()
     foreach ($g in $todo) {
@@ -255,7 +410,7 @@ try {
         if (-not $user) {
             $g.State = 'failed'; $g.Error = 'Не указан логин Steam в config.json'
             Write-Log ("{0}: {1}" -f $g.Name, $g.Error) 'ERROR'
-            $events += @{ app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; message = $g.Error }
+            $events += @{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; message = $g.Error }
             continue
         }
 
@@ -285,7 +440,7 @@ try {
             $g.State = 'ok'; $g.Error = $null
             if ($g.Latest -and $g.Build -ne $g.Latest) { $g.State = 'outdated' }
             Write-Log ("Готово: {0} — сборка {1}, {2} мин." -f $g.Name, $g.Build, $mins)
-            $events += @{ app_id = [int]$g.Id; ok = $true; from = $from; to = $g.Build; minutes = $mins }
+            $events += @{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $true; from = $from; to = $g.Build; minutes = $mins }
             continue
         } elseif ($out -match 'No subscription') {
             $err = "У аккаунта «$user» нет этой игры. Укажите нужный аккаунт в appUsers."
@@ -299,7 +454,7 @@ try {
         }
         $g.State = 'failed'; $g.Error = $err
         Write-Log ("{0}: {1}" -f $g.Name, $err) 'ERROR'
-        $events += @{ app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; minutes = $mins; message = $err }
+        $events += @{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; minutes = $mins; message = $err }
         if ($err -like 'SteamCMD не вошёл*') {
             foreach ($rest in $todo) { if ($rest.State -eq 'updating') { $rest.State = 'outdated' } }
             break
