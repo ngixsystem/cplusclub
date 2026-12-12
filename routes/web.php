@@ -12,6 +12,7 @@ Route::get('/health/ready', function () {
     return response()->json(['status' => 'ready']);
 });
 Route::get('/login', fn () => Inertia::render('Login'))->middleware('guest')->name('login');
+Route::get('/game-agent/steam-autoupdate.ps1', [\App\Http\Controllers\GameServerController::class, 'script'])->middleware('throttle:60,1');
 Route::get('/snmp/install.ps1', [\App\Http\Controllers\SnmpController::class, 'script'])->middleware('throttle:60,1');
 Route::get('/snmp/cclub-snmp.exe', [\App\Http\Controllers\SnmpController::class, 'binary'])->middleware('throttle:30,1');
 Route::get('/rustdesk/install.ps1', [\App\Http\Controllers\RemoteController::class, 'script'])->middleware('throttle:60,1');
@@ -141,6 +142,9 @@ Route::middleware('auth')->group(function () {
     Route::post('/tickets/{ticket}/assign', [ServiceController::class, 'assign']);
     Route::post('/clubs', [ServiceController::class, 'club']);
     Route::post('/clubs/{club}/switches', [\App\Http\Controllers\SnmpController::class, 'store']);
+    Route::post('/clubs/{club}/game-servers', [\App\Http\Controllers\GameServerController::class, 'issue']);
+    Route::post('/clubs/{club}/game-servers/{server}/revoke', [\App\Http\Controllers\GameServerController::class, 'revoke']);
+    Route::post('/server-games/{game}/update', [\App\Http\Controllers\GameServerController::class, 'requestUpdate'])->whereNumber('game')->middleware('throttle:30,1');
     Route::post('/clubs/{club}/snmp-collectors', [\App\Http\Controllers\SnmpController::class, 'issue']);
     Route::post('/clubs/{club}/snmp-collectors/{collector}/revoke', [\App\Http\Controllers\SnmpController::class, 'revoke']);
     Route::post('/switches/{equipment}/snmp', [\App\Http\Controllers\SnmpController::class, 'update']);

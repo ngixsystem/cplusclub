@@ -4,7 +4,11 @@
 # сборкой в Steam. Если вышло обновление, он сразу скачивает его через SteamCMD в ту же папку игры
 # и обновляет файл appmanifest, чтобы Steam на клиентах видел игру как обновлённую.
 #
-# Установка (PowerShell от имени администратора, на сервере с играми):
+# С C+CLub: в «Обновлениях» нажмите «Подключить сервер» и выполните выданную команду — она скачает
+# этот скрипт и сделает шаг 1 с токеном. Скрипт будет отчитываться в C+CLub, выполнять «Обновить сейчас»
+# из админки и обновлять сам себя.
+#
+# Установка без C+CLub (PowerShell от имени администратора, на сервере с играми):
 #   1) powershell -ExecutionPolicy Bypass -File steam-autoupdate.ps1 -Install
 #      Скрипт скопирует себя в C:\ProgramData\CClubSteamUpdate, скачает SteamCMD и создаст config.json.
 #   2) Откройте C:\ProgramData\CClubSteamUpdate\config.json и укажите папки библиотек Steam и логин.
@@ -16,6 +20,7 @@
 # Журнал: C:\ProgramData\CClubSteamUpdate\logs
 
 param(
+    [string]$Token = '',  # токен сервера из C+CLub (ccg_…); выдаётся в разделе «Обновления»
     [switch]$Install,     # установить SteamCMD, config.json и задачу в планировщике
     [switch]$Uninstall,   # удалить задачу из планировщика (файлы остаются)
     [switch]$DryRun,      # только показать, каким играм нужно обновление
@@ -29,7 +34,9 @@ $Home_   = Join-Path $env:ProgramData 'CClubSteamUpdate'
 $CfgPath = Join-Path $Home_ 'config.json'
 $LogDir  = Join-Path $Home_ 'logs'
 $TaskName = 'C+CLub Steam AutoUpdate'
+$Api = '__API__'      # адрес C+CLub; подставляется сервером при скачивании
 $Utf8 = New-Object Text.UTF8Encoding $false
+$Utf8Bom = New-Object Text.UTF8Encoding $true
 
 function Write-Log([string]$msg, [string]$level = 'INFO') {
     $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $level, $msg
@@ -47,7 +54,15 @@ if ($Install) {
     if (-not (Test-Admin)) { throw 'Запустите PowerShell от имени администратора.' }
     New-Item -ItemType Directory -Force -Path $Home_, $LogDir | Out-Null
     $self = Join-Path $Home_ 'steam-autoupdate.ps1'
-    if ($PSCommandPath -ne $self) { Copy-Item -LiteralPath $PSCommandPath -Destination $self -Force }
+    $scriptSha = ''
+    if ($Api -notlike '__*') {
+        # Скачан из C+CLub: сохраняем свежую копию (с BOM, чтобы Windows PowerShell читал кириллицу).
+        $text = Invoke-RestMethod "$Api/game-agent/steam-autoupdate.ps1" -UseBasicParsing
+        [IO.File]::WriteAllText($self, $text, $Utf8Bom)
+        $scriptSha = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($Utf8.GetBytes($text)) | ForEach-Object { $_.ToString('x2') })
+    } elseif ($PSCommandPath -and $PSCommandPath -ne $self) {
+        Copy-Item -LiteralPath $PSCommandPath -Destination $self -Force
+    }
 
     $steamcmdDir = Join-Path $Home_ 'steamcmd'
     $steamcmd = Join-Path $steamcmdDir 'steamcmd.exe'
@@ -79,9 +94,19 @@ if ($Install) {
             skipApps         = @(228980)        # не трогать (228980 = Steamworks Common Redistributables)
             intervalMinutes  = 3                # как часто проверять обновления
             steamcmd         = $steamcmd
+            server           = ''               # адрес C+CLub (заполняется при установке с токеном)
+            token            = ''
+            scriptSha        = ''
         }
         [IO.File]::WriteAllText($CfgPath, ($cfg | ConvertTo-Json -Depth 4), $Utf8)
     }
+    $c = Get-Content $CfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($k in 'server', 'token', 'scriptSha') { if (-not $c.PSObject.Properties[$k]) { $c | Add-Member $k '' } }
+    if ($Token) { $c.token = $Token; $c.server = $Api }
+    if ($scriptSha) { $c.scriptSha = $scriptSha }
+    [IO.File]::WriteAllText($CfgPath, ($c | ConvertTo-Json -Depth 4), $Utf8)
+    # В config.json токен: читать его могут только администраторы и SYSTEM.
+    icacls $CfgPath /inheritance:r /grant:r 'SYSTEM:F' '*S-1-5-32-544:F' | Out-Null
 
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $self)
     $interval = 3
@@ -96,6 +121,7 @@ if ($Install) {
 
     Write-Host ''
     Write-Host "Готово. Задача «$TaskName» проверяет обновления каждые $interval мин." -ForegroundColor Green
+    if ($c.token) { Write-Host 'Сервер подключён к C+CLub: список игр появится в разделе «Обновления» после первой проверки.' }
     Write-Host "1) Проверьте папки библиотек и впишите логин Steam в $CfgPath"
     Write-Host ("   Найдено библиотек: {0}" -f (@((Get-Content $CfgPath -Raw | ConvertFrom-Json).libraries) -join ', '))
     Write-Host "2) Один раз войдите в SteamCMD (пароль и Steam Guard вводите сами):"
@@ -126,6 +152,33 @@ try {
 
     $only = @($cfg.onlyApps | ForEach-Object { [string]$_ })
     $skip = @($cfg.skipApps | ForEach-Object { [string]$_ })
+    $linked = ($cfg.PSObject.Properties['token'] -and $cfg.token -and $cfg.server)
+
+    # ---- связь с C+CLub
+    function Invoke-CClub([string]$method, [string]$path, $body) {
+        $h = @{ Authorization = 'Bearer ' + $cfg.token; 'X-Agent-Host' = $env:COMPUTERNAME; Accept = 'application/json' }
+        $p = @{ Uri = ($cfg.server.TrimEnd('/') + '/api/v1/games/' + $path); Method = $method; Headers = $h; TimeoutSec = 30; UseBasicParsing = $true }
+        if ($body) { $p.Body = $Utf8.GetBytes(($body | ConvertTo-Json -Depth 5 -Compress)); $p.ContentType = 'application/json; charset=utf-8' }
+        return Invoke-RestMethod @p
+    }
+    $forced = @()
+    if ($linked) {
+        try {
+            $remote = Invoke-CClub 'GET' 'config' $null
+            $forced = @($remote.force | ForEach-Object { [string]$_ })
+            # Новая версия скрипта: скачиваем, сверяем SHA-256 и подменяем файл — заработает со следующего запуска.
+            if ($remote.script -and $remote.script.sha256 -and $remote.script.sha256 -ne $cfg.scriptSha -and $PSCommandPath) {
+                $text = Invoke-RestMethod $remote.script.url -UseBasicParsing -TimeoutSec 30
+                $sha = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($Utf8.GetBytes($text)) | ForEach-Object { $_.ToString('x2') })
+                if ($sha -eq $remote.script.sha256 -and $text -match 'CClubSteamUpdate') {
+                    [IO.File]::WriteAllText($PSCommandPath, $text, $Utf8Bom)
+                    $cfg.scriptSha = $sha
+                    [IO.File]::WriteAllText($CfgPath, ($cfg | ConvertTo-Json -Depth 4), $Utf8)
+                    Write-Log 'Скрипт обновлён из C+CLub — новая версия начнёт работу со следующей проверки.'
+                }
+            }
+        } catch { Write-Log ('C+CLub недоступен: ' + $_.Exception.Message) 'WARN' }
+    }
 
     function Get-AcfValue([string]$text, [string]$key) {
         $m = [regex]::Match($text, '"' + [regex]::Escape($key) + '"\s+"([^"]*)"')
@@ -141,13 +194,20 @@ try {
             $t = [IO.File]::ReadAllText($f.FullName)
             $id = Get-AcfValue $t 'appid'
             if (-not $id) { continue }
-            if ($only.Count -and $only -notcontains $id) { continue }
+            if ($only.Count -and $only -notcontains $id -and $forced -notcontains $id) { continue }
             if ($skip -contains $id) { continue }
             $games += [pscustomobject]@{ Id = $id; Name = (Get-AcfValue $t 'name'); InstallDir = (Get-AcfValue $t 'installdir');
-                Build = (Get-AcfValue $t 'buildid'); Manifest = $f.FullName; Library = $lib }
+                Build = (Get-AcfValue $t 'buildid'); Manifest = $f.FullName; Library = $lib; Latest = $null; State = 'unknown'; Error = $null }
         }
     }
     if (-not $games.Count) { Write-Log 'Игр для проверки не найдено.' 'WARN'; return }
+
+    function Send-Report($events, [bool]$complete) {
+        if (-not $linked -or $DryRun) { return }
+        $list = @($games | ForEach-Object { @{ app_id = [int]$_.Id; name = $_.Name; build = $_.Build; latest = $_.Latest; state = $_.State; error = $_.Error } })
+        try { Invoke-CClub 'POST' 'report' @{ games = $list; events = @($events); complete = $complete } | Out-Null }
+        catch { Write-Log ('Не удалось отправить отчёт в C+CLub: ' + $_.Exception.Message) 'WARN' }
+    }
 
     # Последняя сборка в Steam (ветка public). Источник тот же, что у раздела «Обновления» в C+CLub.
     function Get-LatestBuild([string]$id) {
@@ -160,37 +220,56 @@ try {
     $todo = @()
     foreach ($g in $games) {
         try {
-            $latest = Get-LatestBuild $g.Id
-            if (-not $latest) { Write-Log ("{0} ({1}): Steam не вернул номер сборки" -f $g.Name, $g.Id) 'WARN'; continue }
-            if ($Force -or $latest -ne $g.Build) {
-                $g | Add-Member Latest $latest
-                $todo += $g
-            }
+            $g.Latest = Get-LatestBuild $g.Id
+            if (-not $g.Latest) { Write-Log ("{0} ({1}): Steam не вернул номер сборки" -f $g.Name, $g.Id) 'WARN' }
+            elseif ($g.Latest -eq $g.Build) { $g.State = 'ok' }
+            else { $g.State = 'outdated' }
         } catch {
             Write-Log ("{0} ({1}): не удалось узнать версию — {2}" -f $g.Name, $g.Id, $_.Exception.Message) 'WARN'
         }
+        if ($g.State -eq 'outdated' -or $Force -or $forced -contains $g.Id) { $todo += $g }
     }
-    if (-not $todo.Count) { if ($DryRun) { Write-Log ("Все {0} игр в актуальной версии." -f $games.Count) }; return }
+    if (-not $todo.Count) {
+        if ($DryRun) { Write-Log ("Все {0} игр в актуальной версии." -f $games.Count) }
+        Send-Report @() $true
+        return
+    }
 
-    foreach ($g in $todo) { Write-Log ("Есть обновление: {0} ({1}) сборка {2} → {3}" -f $g.Name, $g.Id, $g.Build, $g.Latest) }
+    foreach ($g in $todo) {
+        if ($g.State -eq 'outdated') { Write-Log ("Есть обновление: {0} ({1}) сборка {2} → {3}" -f $g.Name, $g.Id, $g.Build, $g.Latest) }
+        else { Write-Log ("Проверка файлов по запросу: {0} ({1})" -f $g.Name, $g.Id) }
+    }
     if ($DryRun) { return }
 
     if (Get-Process steam -ErrorAction SilentlyContinue) {
         Write-Log 'На сервере запущен клиент Steam. Если он тоже обновляет эту библиотеку, они будут мешать друг другу — отключите в нём автообновление или закройте его.' 'WARN'
     }
+    foreach ($g in $todo) { $g.State = 'updating' }
+    Send-Report @() $false
 
+    $events = @()
     foreach ($g in $todo) {
         $user = [string]$cfg.steamUser
         if ($cfg.appUsers -and $cfg.appUsers.PSObject.Properties[$g.Id]) { $user = [string]$cfg.appUsers.($g.Id) }
-        if (-not $user) { Write-Log ("{0}: не указан логин Steam в config.json" -f $g.Name) 'ERROR'; continue }
+        $from = $g.Build
+        if (-not $user) {
+            $g.State = 'failed'; $g.Error = 'Не указан логин Steam в config.json'
+            Write-Log ("{0}: {1}" -f $g.Name, $g.Error) 'ERROR'
+            $events += @{ app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; message = $g.Error }
+            continue
+        }
 
         $gameDir = Join-Path (Join-Path $g.Library 'steamapps\common') $g.InstallDir
         Write-Log ("Обновляю {0} в {1}..." -f $g.Name, $gameDir)
         $started = Get-Date
-        $out = & $steamcmd +force_install_dir $gameDir +login $user +app_update $g.Id +quit 2>&1 | Out-String
+        $args_ = @('+force_install_dir', $gameDir, '+login', $user, '+app_update', $g.Id)
+        if ($g.Latest -and $g.Latest -eq $g.Build) { $args_ += 'validate' }   # «Проверить» из админки: сверка файлов
+        $args_ += '+quit'
+        $out = & $steamcmd @args_ 2>&1 | Out-String
         $mins = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
         [IO.File]::AppendAllText((Join-Path $LogDir ('steamcmd-{0}.log' -f (Get-Date -Format 'yyyyMMdd'))), $out, $Utf8)
 
+        $err = $null
         if ($out -match "Success! App '$($g.Id)' (fully installed|already up to date)") {
             # SteamCMD пишет свой appmanifest в <папка игры>\steamapps. Переносим его в библиотеку,
             # чтобы Steam на клиентах видел новую сборку и не пытался обновлять игру сам.
@@ -200,20 +279,33 @@ try {
                 $t = [regex]::Replace($t, '("installdir"\s+")[^"]*(")', { param($m) $m.Groups[1].Value + $g.InstallDir + $m.Groups[2].Value })
                 Copy-Item -LiteralPath $g.Manifest -Destination ($g.Manifest + '.bak') -Force
                 [IO.File]::WriteAllText($g.Manifest, $t, $Utf8)
+                $nb = Get-AcfValue $t 'buildid'
+                if ($nb) { $g.Build = $nb }
             }
-            Write-Log ("Готово: {0} обновлена до сборки {1} за {2} мин." -f $g.Name, $g.Latest, $mins)
+            $g.State = 'ok'; $g.Error = $null
+            if ($g.Latest -and $g.Build -ne $g.Latest) { $g.State = 'outdated' }
+            Write-Log ("Готово: {0} — сборка {1}, {2} мин." -f $g.Name, $g.Build, $mins)
+            $events += @{ app_id = [int]$g.Id; ok = $true; from = $from; to = $g.Build; minutes = $mins }
+            continue
         } elseif ($out -match 'No subscription') {
-            Write-Log ("{0}: у аккаунта «{1}» нет этой игры. Укажите нужный аккаунт в appUsers." -f $g.Name, $user) 'ERROR'
+            $err = "У аккаунта «$user» нет этой игры. Укажите нужный аккаунт в appUsers."
         } elseif ($out -match 'Login Failure|Invalid Password|Two-factor|password:|Steam Guard') {
-            Write-Log ("{0}: SteamCMD не вошёл в аккаунт «{1}». Войдите вручную ещё раз: steamcmd +login {1} +quit" -f $g.Name, $user) 'ERROR'
-            break
+            $err = "SteamCMD не вошёл в аккаунт «$user». Войдите вручную ещё раз: steamcmd +login $user +quit"
         } elseif ($out -match 'Not enough disk space|0x202') {
-            Write-Log ("{0}: не хватает места на диске для обновления." -f $g.Name) 'ERROR'
+            $err = 'Не хватает места на диске для обновления.'
         } else {
             $tail = ($out -split "`r?`n" | Where-Object { $_ -match 'Error|ERROR|Failed|state is' } | Select-Object -Last 2) -join ' | '
-            Write-Log ("{0}: обновление не завершилось. {1} Подробно: logs\steamcmd-*.log" -f $g.Name, $tail) 'ERROR'
+            $err = ('Обновление не завершилось. ' + $tail).Trim()
+        }
+        $g.State = 'failed'; $g.Error = $err
+        Write-Log ("{0}: {1}" -f $g.Name, $err) 'ERROR'
+        $events += @{ app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; minutes = $mins; message = $err }
+        if ($err -like 'SteamCMD не вошёл*') {
+            foreach ($rest in $todo) { if ($rest.State -eq 'updating') { $rest.State = 'outdated' } }
+            break
         }
     }
+    Send-Report $events $true
 } finally {
     $mutex.ReleaseMutex()
 }
