@@ -76,6 +76,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/clubs/{club}',[\App\Http\Controllers\AssetController::class,'club']);
     Route::post('/clubs/{club}',[\App\Http\Controllers\AssetController::class,'updateClub']);
     Route::get('/reports',[\App\Http\Controllers\ReportController::class,'index']);
+    Route::get('/chats/{channel}/open',[\App\Http\Controllers\ClubChatController::class,'open'])->whereNumber('channel')->middleware('throttle:30,1');
+    Route::post('/integrations/{channel}/invite-link',[\App\Http\Controllers\ClubChatController::class,'setLink'])->whereNumber('channel');
     Route::get('/reports/monthly',[\App\Http\Controllers\ReportController::class,'monthly']);
     Route::get('/reports/monthly/pdf',[\App\Http\Controllers\ReportController::class,'deck'])->middleware('throttle:10,1');
     Route::get('/reports/export',[\App\Http\Controllers\ReportController::class,'export']);

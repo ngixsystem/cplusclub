@@ -1,0 +1,56 @@
+<?php
+
+namespace App\Domain\Telegram;
+
+use App\Models\{Club, TelegramChannel, User};
+use App\Domain\Access\ClubAccess;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The club's Telegram group (the one the bot takes tickets from), opened from C+club with one
+ * click. The link is a public t.me/username when the group has one, otherwise an invite link
+ * the bot creates once (it must be an admin with "invite users"), or one the owner pasted.
+ */
+final class ClubChat
+{
+    public function __construct(private TelegramApi $api) {}
+
+    /** Club groups the user may open. @return list<array{id:int, club_id:int, club:string, title:string}> */
+    public static function forUser(User $user): array
+    {
+        if (! $user->active) return [];
+        $clubIds = ClubAccess::filter(Club::query(), $user, 'id')->pluck('id');
+        return TelegramChannel::query()->whereIn('club_id', $clubIds)->where('enabled', true)
+            ->whereJsonContains('kinds', 'ticket_intake')->orderBy('club_id')->orderBy('id')->get()
+            ->unique('club_id')
+            ->map(function (TelegramChannel $c) {
+                $title = DB::table('telegram_seen_chats')->where('token_hash', $c->token_hash)->where('chat_id', $c->chat_id)->value('title');
+                return ['id' => $c->id, 'club_id' => $c->club_id, 'club' => (string) DB::table('clubs')->where('id', $c->club_id)->value('name'), 'title' => $title ?: $c->name];
+            })->values()->all();
+    }
+
+    /** @return array{link:?string, error:?string} */
+    public function link(TelegramChannel $c): array
+    {
+        if ($c->invite_link) return ['link' => $c->invite_link, 'error' => null];
+        $chat = $this->api->call($c->bot_token, 'getChat', ['chat_id' => $c->chat_id]);
+        $username = $chat['ok'] ? ($chat['result']['username'] ?? null) : null;
+        if ($username) return $this->remember($c, 'https://t.me/'.$username);
+        if ($chat['ok'] && ! empty($chat['result']['invite_link'])) return $this->remember($c, (string) $chat['result']['invite_link']);
+        $made = $this->api->call($c->bot_token, 'createChatInviteLink', ['chat_id' => $c->chat_id, 'name' => 'C+club']);
+        if ($made['ok'] && ! empty($made['result']['invite_link'])) return $this->remember($c, (string) $made['result']['invite_link']);
+        $c->forceFill(['invite_error' => mb_substr('Бот не смог создать ссылку: '.($made['description'] ?? $chat['description'] ?? 'нет ответа Telegram'), 0, 300)])->save();
+        return ['link' => null, 'error' => $c->invite_error];
+    }
+
+    private function remember(TelegramChannel $c, string $link): array
+    {
+        $c->forceFill(['invite_link' => $link, 'invite_error' => null])->save();
+        return ['link' => $link, 'error' => null];
+    }
+
+    public static function validLink(string $link): bool
+    {
+        return (bool) preg_match('#^https://t\.me/(\+[A-Za-z0-9_-]{8,}|joinchat/[A-Za-z0-9_-]{8,}|[A-Za-z][A-Za-z0-9_]{4,31})$#', $link);
+    }
+}

@@ -2,8 +2,8 @@
 namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 class TelegramChannel extends Model {
-    protected $hidden=['bot_token','token_hash'];
-    protected function casts():array {return ['bot_token'=>'encrypted','kinds'=>'array','enabled'=>'boolean'];}
+    protected $hidden=['bot_token','token_hash','invite_link'];
+    protected function casts():array {return ['bot_token'=>'encrypted','invite_link'=>'encrypted','kinds'=>'array','enabled'=>'boolean'];}
 
     /** Kinds a channel receives without a separate checkbox: they follow the subscription they belong to. */
     public const IMPLIED=['link_ticket'=>'link_down','monthly_deck'=>'daily_digest'];

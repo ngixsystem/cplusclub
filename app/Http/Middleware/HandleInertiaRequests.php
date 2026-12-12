@@ -16,7 +16,9 @@ class HandleInertiaRequests extends Middleware
     {
         return [...parent::share($request),
             'auth' => ['user' => $request->user()?->only('id', 'name', 'role', 'avatar_url')],
-            'flash' => ['success' => fn () => $request->session()->get('success')],
+            'flash' => ['success' => fn () => $request->session()->get('success'), 'error' => fn () => $request->session()->get('error')],
+            // Club Telegram groups for the header «Чат» button (no Telegram calls here).
+            'chats' => fn () => $request->user() ? \App\Domain\Telegram\ClubChat::forUser($request->user()) : [],
             // Header notification counters; scoped by club membership like every other list.
             'attention' => function () use ($request) {
                 $user = $request->user();
