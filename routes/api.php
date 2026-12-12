@@ -7,6 +7,7 @@ Route::post('/v1/local-version',[\App\Http\Controllers\UpdatesController::class,
 
 \Illuminate\Support\Facades\Route::post('/connection-requests', [\App\Http\Controllers\ConnectionRequestController::class,'store'])->middleware('throttle:leads');
 Route::get('/v1/games/config',[\App\Http\Controllers\GameServerController::class,'config'])->middleware('throttle:agent');
+Route::post('/v1/games/progress',[\App\Http\Controllers\GameServerController::class,'progress'])->middleware('throttle:agent');
 Route::post('/v1/games/report',[\App\Http\Controllers\GameServerController::class,'report'])->middleware('throttle:agent');
 Route::get('/v1/snmp/config',[\App\Http\Controllers\SnmpController::class,'config'])->middleware('throttle:agent');
 Route::post('/v1/snmp/report',[\App\Http\Controllers\SnmpController::class,'report'])->middleware('throttle:agent');

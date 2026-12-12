@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { router, useForm } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { Copy, Gamepad2, RefreshCw, Server } from 'lucide-vue-next';
 
-type Game = { id: number; app_id: number | null; source: string; name: string; installed: string | null; latest: string | null; state: string; error: string | null; updated_at: string | null; minutes: number | null; requested: boolean };
+type Game = { id: number; app_id: number | null; source: string; name: string; installed: string | null; latest: string | null; state: string; error: string | null; updated_at: string | null; minutes: number | null; requested: boolean;
+  progress: { pct: number; done: number | null; total: number | null; stage: string | null; at: string | null } | null };
 type Launcher = { key: string; name: string; running: boolean; auto_update: boolean | null };
 type GServer = { id: number; club_id: number; name: string; hostname: string | null; launchers: Launcher[]; last_seen_at: string | null; online: boolean; games: Game[] };
 const props = defineProps<{ servers: GServer[]; clubs: { id: number; name: string }[]; canManage: boolean; install: { club_id: number; command: string } | null }>();
@@ -28,6 +29,16 @@ async function copy(text: string) { try { await navigator.clipboard.writeText(te
 const update = (g: Game) => router.post(`/server-games/${g.id}/update`, {}, { preserveScroll: true });
 const revoke = (s: GServer) => { if (confirm(`Отключить «${s.name}»? Скрипт на сервере перестанет отправлять данные.`)) router.post(`/clubs/${s.club_id}/game-servers/${s.id}/revoke`, {}, { preserveScroll: true }); };
 const hasAny = computed(() => props.servers.length > 0);
+
+/* Progress of a running update */
+const stages: Record<string, string> = { download: 'Скачивание', verify: 'Проверка файлов', prepare: 'Подготовка места', install: 'Установка', other: 'Обновление' };
+const gb = (b: number) => b >= 1024 ** 3 ? (b / 1024 ** 3).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' ГБ' : Math.round(b / 1024 ** 2).toLocaleString('ru-RU') + ' МБ';
+const pctText = (p: number) => p.toLocaleString('ru-RU', { maximumFractionDigits: p < 10 ? 1 : 0 }) + '%';
+/* While anything is updating, refresh the list every 10 s (only this block's data). */
+const anyUpdating = computed(() => props.servers.some(s => s.games.some(g => g.state === 'updating')));
+let timer: number | undefined;
+onMounted(() => { timer = window.setInterval(() => { if (anyUpdating.value && !document.hidden) router.reload({ only: ['gameServers'] }); }, 10000); });
+onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
@@ -70,7 +81,18 @@ const hasAny = computed(() => props.servers.length > 0);
           <tbody>
             <tr v-for="g in view(s)" :key="g.id">
               <td><b>{{ g.name }}</b><small class="app">{{ sources[g.source] ?? g.source }}<template v-if="g.source === 'steam' && g.app_id"> · {{ g.app_id }}</template></small></td>
-              <td><span class="badge" :data-tone="(states[g.state] ?? states.unknown)[1]">{{ (states[g.state] ?? states.unknown)[0] }}</span><small v-if="g.error" class="err">{{ g.error }}</small></td>
+              <td>
+                <div v-if="g.state === 'updating'" class="prog" :aria-label="g.progress ? 'Обновление ' + pctText(g.progress.pct) : 'Лаунчер скачивает обновление'">
+                  <div class="prog-top">
+                    <span>{{ g.progress ? stages[g.progress.stage ?? 'other'] ?? 'Обновление' : (g.source === 'steam' ? 'Обновляется…' : 'Лаунчер скачивает…') }}</span>
+                    <b v-if="g.progress">{{ pctText(g.progress.pct) }}</b>
+                  </div>
+                  <div class="bar" :class="{ indeterminate: !g.progress }"><i :style="g.progress ? { width: Math.max(2, Math.min(100, g.progress.pct)) + '%' } : undefined"></i></div>
+                  <small v-if="g.progress && g.progress.total">{{ gb(g.progress.done ?? 0) }} из {{ gb(g.progress.total) }}</small>
+                </div>
+                <span v-else class="badge" :data-tone="(states[g.state] ?? states.unknown)[1]">{{ (states[g.state] ?? states.unknown)[0] }}</span>
+                <small v-if="g.error" class="err">{{ g.error }}</small>
+              </td>
               <td class="num tabular">{{ g.installed ?? '—' }}</td>
               <td class="num tabular">{{ g.latest ?? '—' }}</td>
               <td>{{ ago(g.updated_at) }}<small v-if="g.updated_at && g.minutes !== null" class="muted"> · {{ g.minutes < 1 ? '<1' : Math.round(g.minutes) }} мин</small></td>
@@ -115,8 +137,17 @@ const hasAny = computed(() => props.servers.length > 0);
 .lchip { display:inline-flex; align-items:center; gap:6px; font-size:12.5px; padding:4px 10px; border-radius:20px; background:var(--success-bg); color:var(--success) }
 .lchip i { width:7px; height:7px; border-radius:50%; background:currentColor }
 .lchip.off { background:var(--error-bg); color:var(--error) }
+.srv td:first-child { min-width:190px; overflow-wrap:normal; word-break:normal }
 .app { display:block; color:var(--subtle); font-size:11.5px }
 .err { display:block; color:var(--error); font-size:12px; margin-top:3px; max-width:360px }
+.prog { min-width:200px; max-width:280px }
+.prog-top { display:flex; justify-content:space-between; font-size:12.5px; color:var(--info); margin-bottom:5px } .prog-top b { font-variant-numeric:tabular-nums; color:var(--text) }
+.bar { height:6px; border-radius:3px; background:var(--surface-2); overflow:hidden; position:relative }
+.bar i { display:block; height:100%; border-radius:3px; background:linear-gradient(90deg,#86ae00,#c2f603); transition:width .8s ease }
+.bar.indeterminate i { position:absolute; width:35%; animation:slide 1.4s ease-in-out infinite }
+@keyframes slide { 0% { left:-35% } 100% { left:100% } }
+@media (prefers-reduced-motion: reduce) { .bar.indeterminate i { animation:none; width:100%; opacity:.5 } }
+.prog small { display:block; margin-top:4px; font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums }
 .num { text-align:right; white-space:nowrap } .act { text-align:right; white-space:nowrap }
 .act button { display:inline-flex; gap:5px; align-items:center } .act svg { width:14px; height:14px }
 .badge[data-tone=danger] { color:var(--error); background:var(--error-bg); border-color:transparent }

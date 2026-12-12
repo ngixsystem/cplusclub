@@ -111,4 +111,15 @@ class GameServerTest extends TestCase
         $this->actingAs($owner)->get('/updates')->assertInertia(fn ($p) => $p->where('gameServers.0.launchers.0.name', 'Riot Client')->where('gameServers.0.launchers.0.running', false)
             ->where('gameServers.0.games.0.source', 'lesta'));
     }
+
+    public function test_progress_is_shown_while_updating_and_cleared_after(): void
+    {
+        $this->report(['games' => [['source' => 'steam', 'key' => '252490', 'app_id' => 252490, 'name' => 'Rust', 'build' => '1', 'latest' => '2', 'state' => 'updating']]]);
+        $this->withToken($this->token)->postJson('/api/v1/games/progress', ['source' => 'steam', 'key' => '252490', 'progress' => 45.23, 'done' => 5368709120, 'total' => 11811160064, 'stage' => 'downloading'])->assertOk();
+        $owner = User::factory()->create(['role' => 'owner']);
+        $this->actingAs($owner)->get('/updates')->assertInertia(fn ($p) => $p->where('gameServers.0.games.0.progress.pct', 45.23)->where('gameServers.0.games.0.progress.stage', 'download')
+            ->where('gameServers.0.games.0.progress.total', 11811160064));
+        $this->report(['games' => [['source' => 'steam', 'key' => '252490', 'app_id' => 252490, 'name' => 'Rust', 'build' => '2', 'latest' => '2', 'state' => 'ok']]]);
+        $this->actingAs($owner)->get('/updates')->assertInertia(fn ($p) => $p->where('gameServers.0.games.0.progress', null));
+    }
 }

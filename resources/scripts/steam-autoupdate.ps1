@@ -486,7 +486,14 @@ try {
     Send-Report $launcherEvents $false
 
     # SteamCMD запускается без консоли: ввод закрыт, чтобы он никогда не ждал пароль, и с ограничением по времени.
-    function Invoke-SteamCmd([string[]]$a, [int]$minutes) {
+    # Прогресс обновления для полоски в C+CLub (не чаще раза в 10 секунд; ошибки связи не мешают обновлению).
+    function Send-Progress($game, [string]$stage, [double]$pct, [int64]$done, [int64]$total) {
+        if (-not $linked) { return }
+        try { Invoke-CClub 'POST' 'progress' @{ source = 'steam'; key = [string]$game.Id; progress = [math]::Round($pct, 2); done = $done; total = $total; stage = $stage } | Out-Null } catch {}
+    }
+    # SteamCMD запускается без консоли: ввод закрыт, чтобы он никогда не ждал пароль; вывод читается построчно,
+    # строки «Update state (0x61) downloading, progress: 45.20 (123 / 456)» идут в полоску прогресса.
+    function Invoke-SteamCmd([string[]]$a, [int]$minutes, $game) {
         $psi = New-Object Diagnostics.ProcessStartInfo
         $psi.FileName = $steamcmd
         $psi.Arguments = ($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
@@ -494,10 +501,30 @@ try {
         $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.RedirectStandardInput = $true
         $p = [Diagnostics.Process]::Start($psi)
         $p.StandardInput.Close()
-        $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
-        $timedOut = -not $p.WaitForExit($minutes * 60000)
-        if ($timedOut) { try { $p.Kill() } catch {} ; $p.WaitForExit(10000) | Out-Null }
-        $text = $o.Result + $e.Result
+        $e = $p.StandardError.ReadToEndAsync()
+        $sb = New-Object Text.StringBuilder
+        $deadline = (Get-Date).AddMinutes($minutes)
+        $lastSent = [datetime]::MinValue
+        $timedOut = $false
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $pending = $p.StandardOutput.ReadLineAsync()
+        while ($true) {
+            if ($pending.Wait(1000)) {
+                $line = $pending.Result
+                if ($null -eq $line) { break }
+                [void]$sb.AppendLine($line)
+                $m = [regex]::Match($line, 'Update state \(0x[0-9a-fA-F]+\) ([a-zA-Z ]+), progress: ([\d.]+) \((\d+) / (\d+)\)')
+                if ($m.Success -and $game -and ((Get-Date) - $lastSent).TotalSeconds -ge 10) {
+                    Send-Progress $game $m.Groups[1].Value.Trim() ([double]::Parse($m.Groups[2].Value, $inv)) ([int64]$m.Groups[3].Value) ([int64]$m.Groups[4].Value)
+                    $lastSent = Get-Date
+                }
+                $pending = $p.StandardOutput.ReadLineAsync()
+            }
+            if ((Get-Date) -gt $deadline) { $timedOut = $true; break }
+        }
+        if ($timedOut) { try { $p.Kill() } catch {} }
+        $p.WaitForExit(30000) | Out-Null
+        $text = $sb.ToString() + $e.Result
         if ($timedOut) { $text += "`nTIMEOUT after $minutes min" }
         return $text
     }
@@ -530,7 +557,7 @@ try {
         $args_ = @('+force_install_dir', $gameDir, '+login', $user, '+app_update', $g.Id)
         if ($g.Latest -and $g.Latest -eq $g.Build) { $args_ += 'validate' }   # «Проверить» из админки: сверка файлов
         $args_ += '+quit'
-        $out = Invoke-SteamCmd $args_ 360
+        $out = Invoke-SteamCmd $args_ 360 $g
         $mins = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
         [IO.File]::AppendAllText((Join-Path $LogDir ('steamcmd-{0}.log' -f (Get-Date -Format 'yyyyMMdd'))), $out, $Utf8)
 

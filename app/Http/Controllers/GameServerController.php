@@ -84,6 +84,7 @@ class GameServerController extends Controller
             foreach ($d['games'] as $g) {
                 $row = ['name' => mb_substr((string) ($g['name'] ?? $g['key']), 0, 200), 'installed_build' => $g['build'] ?? null,
                     'latest_build' => $g['latest'] ?? null, 'state' => $g['state'], 'error' => isset($g['error']) ? mb_substr($g['error'], 0, 300) : null, 'updated_at' => $now];
+                if ($g['state'] !== 'updating') $row += ['progress' => null, 'progress_done' => null, 'progress_total' => null, 'progress_stage' => null, 'progress_at' => null];
                 $n = DB::table('server_games')->where('game_server_id', $s->id)->where('source', $g['source'])->where('game_key', $g['key'])->update($row);
                 if (! $n) DB::table('server_games')->insert($row + ['game_server_id' => $s->id, 'club_id' => $s->club_id, 'source' => $g['source'], 'game_key' => $g['key'],
                     'app_id' => $g['source'] === 'steam' ? ($g['app_id'] ?? (ctype_digit($g['key']) ? (int) $g['key'] : null)) : null, 'created_at' => $now]);
@@ -112,6 +113,28 @@ class GameServerController extends Controller
                     JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                 'created_at' => $now]);
         }
+        return response()->json(['ok' => true]);
+    }
+
+    /** Progress of the SteamCMD update running now: percent, bytes and stage. */
+    public function progress(Request $r)
+    {
+        $s = $this->server($r);
+        $d = $r->validate([
+            'source' => 'nullable|in:steam,riot,lesta,wargaming', 'key' => 'required|string|max:80',
+            'progress' => 'required|numeric|min:0|max:100', 'done' => 'nullable|integer|min:0', 'total' => 'nullable|integer|min:0',
+            'stage' => 'nullable|string|max:40',
+        ]);
+        $stage = match (true) {
+            str_contains((string) ($d['stage'] ?? ''), 'download') => 'download',
+            str_contains((string) ($d['stage'] ?? ''), 'verif'), str_contains((string) ($d['stage'] ?? ''), 'validat') => 'verify',
+            str_contains((string) ($d['stage'] ?? ''), 'prealloc') => 'prepare',
+            str_contains((string) ($d['stage'] ?? ''), 'commit') => 'install',
+            default => 'other',
+        };
+        DB::table('server_games')->where('game_server_id', $s->id)->where('source', $d['source'] ?? 'steam')->where('game_key', $d['key'])
+            ->update(['state' => 'updating', 'progress' => round((float) $d['progress'], 2), 'progress_done' => $d['done'] ?? null,
+                'progress_total' => $d['total'] ?? null, 'progress_stage' => $stage, 'progress_at' => now()]);
         return response()->json(['ok' => true]);
     }
 
@@ -175,6 +198,9 @@ class GameServerController extends Controller
                 'id' => $g->id, 'app_id' => $g->app_id, 'source' => $g->source, 'name' => $g->name, 'installed' => $g->installed_build, 'latest' => $g->latest_build,
                 'state' => $g->state, 'error' => $g->error, 'updated_at' => $g->updated_build_at ? \Illuminate\Support\Carbon::parse($g->updated_build_at)->toIso8601String() : null,
                 'minutes' => $g->last_minutes !== null ? (float) $g->last_minutes : null,
+                'progress' => $g->state === 'updating' && $g->progress !== null ? ['pct' => (float) $g->progress, 'done' => $g->progress_done !== null ? (int) $g->progress_done : null,
+                    'total' => $g->progress_total !== null ? (int) $g->progress_total : null, 'stage' => $g->progress_stage,
+                    'at' => $g->progress_at ? \Illuminate\Support\Carbon::parse($g->progress_at)->toIso8601String() : null] : null,
                 'requested' => $g->update_requested_at !== null && \Illuminate\Support\Carbon::parse($g->update_requested_at)->gt(now()->subMinutes(self::REQUEST_TTL_MIN)),
             ])->values(),
         ])->values()->all();
