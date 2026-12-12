@@ -55,7 +55,7 @@ class GameServerController extends Controller
             'games.*.name' => 'nullable|string|max:300',
             'games.*.build' => 'nullable|string|max:30',
             'games.*.latest' => 'nullable|string|max:30',
-            'games.*.state' => 'required|in:ok,outdated,updating,failed,unknown',
+            'games.*.state' => 'required|in:ok,outdated,queued,updating,failed,unknown',
             'games.*.error' => 'nullable|string|max:1000',
             'events' => 'nullable|array|max:200',
             'events.*.source' => 'nullable|in:steam,riot,lesta,wargaming',
@@ -190,10 +190,11 @@ class GameServerController extends Controller
         $ids = ClubAccess::filter(Club::query(), $user, 'id')->pluck('id');
         $servers = GameServer::whereIn('club_id', $ids)->whereNull('revoked_at')->orderBy('club_id')->orderBy('id')->get();
         $games = DB::table('server_games')->whereIn('game_server_id', $servers->pluck('id'))
-            ->orderByRaw("case state when 'failed' then 0 when 'updating' then 1 when 'outdated' then 2 when 'unknown' then 3 else 4 end")->orderBy('name')->get()->groupBy('game_server_id');
+            ->orderByRaw("case state when 'failed' then 0 when 'updating' then 1 when 'queued' then 2 when 'outdated' then 3 when 'unknown' then 4 else 5 end")->orderBy('name')->get()->groupBy('game_server_id');
         return $servers->map(fn (GameServer $s) => [
             'id' => $s->id, 'club_id' => $s->club_id, 'name' => $s->name, 'hostname' => $s->hostname, 'launchers' => $s->launchers ?? [],
             'last_seen_at' => $s->last_seen_at?->toIso8601String(), 'online' => $s->last_seen_at && $s->last_seen_at->gt(now()->subMinutes(15)),
+            'busy' => ($games[$s->id] ?? collect())->contains(fn ($g) => in_array($g->state, ['updating', 'queued'], true)),
             'games' => ($games[$s->id] ?? collect())->map(fn ($g) => [
                 'id' => $g->id, 'app_id' => $g->app_id, 'source' => $g->source, 'name' => $g->name, 'installed' => $g->installed_build, 'latest' => $g->latest_build,
                 'state' => $g->state, 'error' => $g->error, 'updated_at' => $g->updated_build_at ? \Illuminate\Support\Carbon::parse($g->updated_build_at)->toIso8601String() : null,

@@ -482,7 +482,7 @@ try {
     if (Get-Process steam -ErrorAction SilentlyContinue) {
         Write-Log 'На сервере запущен клиент Steam. Если он тоже обновляет эту библиотеку, они будут мешать друг другу — отключите в нём автообновление или закройте его.' 'WARN'
     }
-    foreach ($g in $todo) { $g.State = 'updating' }
+    foreach ($g in $todo) { $g.State = 'queued' }
     Send-Report $launcherEvents $false
 
     # SteamCMD запускается без консоли: ввод закрыт, чтобы он никогда не ждал пароль, и с ограничением по времени.
@@ -505,6 +505,7 @@ try {
         $sb = New-Object Text.StringBuilder
         $deadline = (Get-Date).AddMinutes($minutes)
         $lastSent = [datetime]::MinValue
+        $lastPing = Get-Date
         $timedOut = $false
         $inv = [Globalization.CultureInfo]::InvariantCulture
         $pending = $p.StandardOutput.ReadLineAsync()
@@ -521,6 +522,11 @@ try {
                 $pending = $p.StandardOutput.ReadLineAsync()
             }
             if ((Get-Date) -gt $deadline) { $timedOut = $true; break }
+            # Раз в минуту — знак, что сервер на связи, даже если SteamCMD долго молчит.
+            if ($linked -and ((Get-Date) - $lastPing).TotalSeconds -ge 60 -and ((Get-Date) - $lastSent).TotalSeconds -ge 60) {
+                try { Invoke-CClub 'GET' 'config' $null | Out-Null } catch {}
+                $lastPing = Get-Date
+            }
         }
         if ($timedOut) { try { $p.Kill() } catch {} }
         $p.WaitForExit(30000) | Out-Null
@@ -551,6 +557,9 @@ try {
             continue
         }
 
+        # Эта игра обновляется сейчас, остальные ждут — C+CLub показывает очередь.
+        $g.State = 'updating'
+        Send-Report @() $false
         $gameDir = Join-Path (Join-Path $g.Library 'steamapps\common') $g.InstallDir
         Write-Log ("Обновляю {0} в {1}..." -f $g.Name, $gameDir)
         $started = Get-Date
@@ -595,7 +604,7 @@ try {
         Write-Log ("{0}: {1}" -f $g.Name, $err) 'ERROR'
         $events += @{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; minutes = $mins; message = $err }
         if ($err -like 'SteamCMD не вошёл*') {
-            foreach ($rest in $todo) { if ($rest.State -eq 'updating') { $rest.State = 'outdated' } }
+            foreach ($rest in $todo) { if ($rest.State -in @('updating', 'queued')) { $rest.State = 'outdated' } }
             break
         }
     }

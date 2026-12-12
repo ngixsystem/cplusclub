@@ -6,13 +6,13 @@ import { Copy, Gamepad2, RefreshCw, Server } from 'lucide-vue-next';
 type Game = { id: number; app_id: number | null; source: string; name: string; installed: string | null; latest: string | null; state: string; error: string | null; updated_at: string | null; minutes: number | null; requested: boolean;
   progress: { pct: number; done: number | null; total: number | null; stage: string | null; at: string | null } | null };
 type Launcher = { key: string; name: string; running: boolean; auto_update: boolean | null };
-type GServer = { id: number; club_id: number; name: string; hostname: string | null; launchers: Launcher[]; last_seen_at: string | null; online: boolean; games: Game[] };
+type GServer = { id: number; club_id: number; name: string; hostname: string | null; launchers: Launcher[]; last_seen_at: string | null; online: boolean; busy: boolean; games: Game[] };
 const props = defineProps<{ servers: GServer[]; clubs: { id: number; name: string }[]; canManage: boolean; install: { club_id: number; command: string } | null }>();
 
 const sources: Record<string, string> = { steam: 'Steam', riot: 'Riot Client', lesta: 'Lesta Game Center', wargaming: 'Wargaming Game Center' };
 const clubName = (id: number) => props.clubs.find(c => c.id === id)?.name ?? '';
 const states: Record<string, [string, string]> = {
-  ok: ['Актуальна', 'success'], outdated: ['Есть обновление', 'warning'], updating: ['Обновляется…', 'info'], failed: ['Ошибка', 'danger'], unknown: ['Нет данных', ''],
+  ok: ['Актуальна', 'success'], outdated: ['Есть обновление', 'warning'], updating: ['Обновляется…', 'info'], queued: ['В очереди', ''], failed: ['Ошибка', 'danger'], unknown: ['Нет данных', ''],
 };
 const ago = (s: string | null) => {
   if (!s) return '—';
@@ -35,7 +35,7 @@ const stages: Record<string, string> = { download: 'Скачивание', verif
 const gb = (b: number) => b >= 1024 ** 3 ? (b / 1024 ** 3).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' ГБ' : Math.round(b / 1024 ** 2).toLocaleString('ru-RU') + ' МБ';
 const pctText = (p: number) => p.toLocaleString('ru-RU', { maximumFractionDigits: p < 10 ? 1 : 0 }) + '%';
 /* While anything is updating, refresh the list every 10 s (only this block's data). */
-const anyUpdating = computed(() => props.servers.some(s => s.games.some(g => g.state === 'updating')));
+const anyUpdating = computed(() => props.servers.some(s => s.games.some(g => g.state === 'updating' || g.state === 'queued')));
 let timer: number | undefined;
 onMounted(() => { timer = window.setInterval(() => { if (anyUpdating.value && !document.hidden) router.reload({ only: ['gameServers'] }); }, 10000); });
 onUnmounted(() => clearInterval(timer));
@@ -64,8 +64,8 @@ onUnmounted(() => clearInterval(timer));
 
     <div v-for="s in servers" :key="s.id" class="srv">
       <div class="srv-head">
-        <span class="srv-icon" :class="{ on: s.online }"><Server aria-hidden="true" /></span>
-        <div class="srv-title"><b>{{ s.name }}</b><small>{{ clubName(s.club_id) }}<template v-if="s.hostname"> · {{ s.hostname }}</template> · {{ s.online ? 'на связи' : 'нет связи' }}, {{ ago(s.last_seen_at) }}</small></div>
+        <span class="srv-icon" :class="{ on: s.online || s.busy }"><Server aria-hidden="true" /></span>
+        <div class="srv-title"><b>{{ s.name }}</b><small>{{ clubName(s.club_id) }}<template v-if="s.hostname"> · {{ s.hostname }}</template> · {{ s.online ? 'на связи' : s.busy ? 'обновляет игры' : 'нет связи' }}, {{ ago(s.last_seen_at) }}</small></div>
         <span class="srv-count">{{ counts(s).total }} игр<template v-if="counts(s).attention"> · <b>{{ counts(s).attention }}</b> требуют внимания</template></span>
         <button v-if="canManage" type="button" class="button ghost small" @click="revoke(s)">Отключить</button>
       </div>
@@ -98,7 +98,7 @@ onUnmounted(() => clearInterval(timer));
               <td>{{ ago(g.updated_at) }}<small v-if="g.updated_at && g.minutes !== null" class="muted"> · {{ g.minutes < 1 ? '<1' : Math.round(g.minutes) }} мин</small></td>
               <td class="act">
                 <span v-if="g.source !== 'steam'" class="muted" title="Эту игру обновляет её лаунчер">Лаунчер</span>
-                <span v-else-if="g.state === 'updating'" class="muted">Идёт…</span><span v-else-if="g.requested" class="muted">Запрошено</span>
+                <span v-else-if="g.state === 'updating' || g.state === 'queued'" class="muted">{{ g.state === 'queued' ? 'Ждёт' : 'Идёт…' }}</span><span v-else-if="g.requested" class="muted">Запрошено</span>
                 <button v-else type="button" class="button ghost small" :title="g.state === 'ok' ? 'Проверить файлы игры и докачать, если чего-то не хватает' : 'Обновить сейчас'" @click="update(g)"><RefreshCw aria-hidden="true" />{{ g.state === 'ok' ? 'Проверить' : 'Обновить' }}</button>
               </td>
             </tr>
