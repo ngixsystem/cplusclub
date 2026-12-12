@@ -49,7 +49,8 @@ class ClubChatTest extends TestCase
     {
         $spotGroup = $this->channel($this->spot, ['ticket_intake', 'link_down'], 'SPOT группа');
         $this->channel($this->spot, ['daily_digest'], 'Владелец');
-        $teamGroup = $this->channel($this->team, ['ticket_intake'], 'TeamPro группа');
+        $teamGroup = $this->channel($this->team, ['link_down', 'monitor_problem'], 'TeamPro группа'); // a staff group without ticket intake still counts
+        $this->channel($this->spot, ['link_down'], 'SPOT вторая');                                  // the intake group wins for SPOT
         DB::table('telegram_seen_chats')->insert(['token_hash' => $spotGroup->token_hash, 'chat_id' => $spotGroup->chat_id, 'title' => 'SPOT техподдержка', 'type' => 'supergroup', 'seen_at' => now()]);
 
         $eng = User::factory()->create(['role' => 'specialist']); $eng->clubs()->attach($this->spot);

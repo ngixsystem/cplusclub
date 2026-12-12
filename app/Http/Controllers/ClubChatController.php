@@ -14,7 +14,7 @@ class ClubChatController extends Controller
     {
         abort_unless($r->user()->active, 403);
         Gate::authorize('view', Club::findOrFail($channel->club_id));
-        abort_unless($channel->enabled && in_array('ticket_intake', (array) $channel->kinds, true), 404);
+        abort_unless(ClubChat::isChat($channel), 404);
         $res = $chat->link($channel);
         if (! $res['link']) {
             return back()->with('error', 'Не удалось открыть чат: '.$res['error'].'. Сделайте бота администратором группы с правом «Приглашать участников» или вставьте ссылку-приглашение в «Интеграциях».');
