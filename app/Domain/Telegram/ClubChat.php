@@ -24,7 +24,7 @@ final class ClubChat
         return $c->enabled && str_starts_with((string) $c->chat_id, '-') && ! array_intersect(self::FINANCE, (array) $c->kinds);
     }
 
-    /** Club groups the user may open (one per club; the ticket-intake group first). @return list<array{id:int, club_id:int, club:string, title:string}> */
+    /** Club groups the user may open (one per club; the ticket-intake group first). @return list<array{id:int, club_id:int, club:string, title:string, unread:int}> */
     public static function forUser(User $user): array
     {
         if (! $user->active) return [];
@@ -33,9 +33,12 @@ final class ClubChat
             ->filter(fn (TelegramChannel $c) => self::isChat($c))
             ->sortBy(fn (TelegramChannel $c) => [$c->club_id, in_array('ticket_intake', (array) $c->kinds, true) ? 0 : 1, $c->id])
             ->unique('club_id')
-            ->map(function (TelegramChannel $c) {
+            ->map(function (TelegramChannel $c) use ($user) {
                 $title = DB::table('telegram_seen_chats')->where('token_hash', $c->token_hash)->where('chat_id', $c->chat_id)->value('title');
-                return ['id' => $c->id, 'club_id' => $c->club_id, 'club' => (string) DB::table('clubs')->where('id', $c->club_id)->value('name'), 'title' => $title ?: $c->name];
+                $read = (int) DB::table('chat_reads')->where('user_id', $user->id)->where('channel_id', $c->id)->value('last_id');
+                $unread = DB::table('chat_messages')->where('channel_id', $c->id)->where('id', '>', $read)->whereIn('kind', ['in', 'out'])
+                    ->where(fn ($q) => $q->whereNull('user_id')->orWhere('user_id', '!=', $user->id))->limit(100)->count();
+                return ['id' => $c->id, 'club_id' => $c->club_id, 'club' => (string) DB::table('clubs')->where('id', $c->club_id)->value('name'), 'title' => $title ?: $c->name, 'unread' => $unread];
             })->values()->all();
     }
 

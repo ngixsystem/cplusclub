@@ -14,6 +14,7 @@ class TelegramTransport {
         $r=$this->api->call($channel->bot_token,'sendMessage',$params);
         if(!empty($r['ambiguous'])) return ['ok'=>false,'status'=>null,'ambiguous'=>true];
         if(($r['status']??null)===429) return $r;
+        if($r['ok']&&isset($r['result']['message_id'])) \App\Domain\Telegram\ChatLog::bot($channel,null,$r['result']['message_id'],$text);
         return ['ok'=>$r['ok'],'status'=>$r['status'],'message_id'=>(string)($r['result']['message_id']??'')];
     }
 

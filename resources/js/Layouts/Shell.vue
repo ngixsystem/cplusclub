@@ -10,7 +10,7 @@ import BrandLogo from '../Components/BrandLogo.vue';
 
 type User = { id: number; name: string; role: string; avatar_url?: string | null };
 type NavItem = { href: string; title: string; icon: Component; hint?: string };
-type Chat = { id: number; club_id: number; club: string; title: string };
+type Chat = { id: number; club_id: number; club: string; title: string; unread: number };
 const page = usePage<{ auth: { user: User }; flash: { success?: string; error?: string }; attention?: { critical: number; alerts: number } | null; chats?: Chat[] }>();
 const user = computed(() => page.props.auth.user);
 const role = computed(() => user.value.role);
@@ -26,6 +26,7 @@ const groups = computed<{ title: string; items: NavItem[] }[]>(() => {
             { href: '/clubs', title: 'Клубы', icon: Building2 },
             { href: '/equipment', title: 'Оборудование', icon: Monitor },
             { href: '/club-map', title: 'Карта клуба', icon: MapIcon },
+            ...(chats.value.length ? [{ href: '/chat', title: 'Чат клуба', icon: MessageCircle }] : []),
         ] },
         { title: 'Контроль', items: [
             { href: '/monitoring', title: 'Мониторинг', icon: Activity },
@@ -74,18 +75,17 @@ function paletteKey(e: KeyboardEvent) {
 
 /* Notifications popover. */
 const bellOpen = ref(false), bell = ref<HTMLElement | null>(null);
-const chatOpen = ref(false), chatEl = ref<HTMLElement | null>(null);
 const chats = computed(() => page.props.chats ?? []);
+const chatUnread = computed(() => chats.value.reduce((n, c) => n + (c.unread || 0), 0));
 const attention = computed(() => page.props.attention ?? { critical: 0, alerts: 0 });
 const attentionTotal = computed(() => attention.value.critical + attention.value.alerts);
 
 function globalKey(e: KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); void openPalette(); }
-    if (e.key === 'Escape') { bellOpen.value = false; chatOpen.value = false; menuOpen.value = false; }
+    if (e.key === 'Escape') { bellOpen.value = false; menuOpen.value = false; }
 }
 function outside(e: MouseEvent) {
     if (bellOpen.value && bell.value && !bell.value.contains(e.target as Node)) bellOpen.value = false;
-    if (chatOpen.value && chatEl.value && !chatEl.value.contains(e.target as Node)) chatOpen.value = false;
 }
 onMounted(() => {
     try { collapsed.value = localStorage.getItem('cclub-sidebar') === 'collapsed'; } catch { /* optional */ }
@@ -135,18 +135,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
           </button>
           <div class="topbar-actions">
             <Link href="/monitoring" class="button icon-button ghost" aria-label="Мониторинг" title="Мониторинг"><Activity aria-hidden="true" /></Link>
-            <a v-if="chats.length === 1" :href="`/chats/${chats[0].id}/open`" target="_blank" rel="noopener" class="button ghost chat-button" :title="'Telegram-группа ' + chats[0].club"><MessageCircle aria-hidden="true" /><span>Чат</span></a>
-            <div v-else-if="chats.length > 1" ref="chatEl" class="bell">
-              <button type="button" class="ghost chat-button" :aria-expanded="chatOpen" aria-label="Чаты клубов в Telegram" @click.stop="chatOpen=!chatOpen"><MessageCircle aria-hidden="true" /><span>Чат</span></button>
-              <Transition name="pop">
-              <div v-if="chatOpen" class="bell-panel" role="dialog" aria-label="Чаты клубов">
-                <p class="bell-title">Telegram-группы клубов</p>
-                <a v-for="c in chats" :key="c.id" :href="`/chats/${c.id}/open`" target="_blank" rel="noopener" class="bell-row" @click="chatOpen=false">
-                  <span class="icon-tile blue"><MessageCircle aria-hidden="true" /></span><span><b>{{ c.club }}</b><small>{{ c.title }}</small></span>
-                </a>
-              </div>
-              </Transition>
-            </div>
+            <Link v-if="chats.length" href="/chat" class="button ghost chat-button" :class="{ selected: active('/chat') }" :aria-label="chatUnread ? 'Чат клуба, непрочитанных: ' + chatUnread : 'Чат клуба'"><MessageCircle aria-hidden="true" /><span>Чат</span><b v-if="chatUnread" class="chat-count">{{ chatUnread > 99 ? '99+' : chatUnread }}</b></Link>
             <div ref="bell" class="bell">
               <button type="button" class="icon-button ghost" :class="{ 'has-dot': attentionTotal > 0 }" :aria-expanded="bellOpen"
                 :aria-label="attentionTotal ? 'Требует внимания: ' + attentionTotal : 'Уведомлений нет'" @click.stop="bellOpen=!bellOpen"><Bell aria-hidden="true" /></button>
@@ -196,6 +185,8 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 .bell { position:relative }
 .chat-button { display:inline-flex; align-items:center; gap:6px; height:36px; padding:0 12px; font-weight:500 }
 .chat-button svg { width:18px; height:18px }
+.chat-button { position:relative }
+.chat-count { min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:#c2f603; color:#09090b; font-size:11px; font-weight:700; display:inline-grid; place-items:center }
 .flash-error { display:flex; align-items:center; gap:10px; background:var(--error-bg); color:var(--error); border:1px solid color-mix(in srgb,var(--error) 25%,transparent); padding:11px 14px; border-radius:var(--radius-control); margin-bottom:20px; font-weight:500 }
 @media (max-width:700px) { .chat-button span { display:none } .chat-button { padding:0 10px } }
 .bell-panel { transform-origin:top right; position:absolute; right:0; top:calc(100% + 10px); width:300px; padding:8px; background:var(--surface); border:1px solid var(--border); border-radius:14px; box-shadow:var(--shadow-pop); z-index:50 }

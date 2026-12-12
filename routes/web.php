@@ -76,6 +76,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/clubs/{club}',[\App\Http\Controllers\AssetController::class,'club']);
     Route::post('/clubs/{club}',[\App\Http\Controllers\AssetController::class,'updateClub']);
     Route::get('/reports',[\App\Http\Controllers\ReportController::class,'index']);
+    Route::get('/chat',[\App\Http\Controllers\ChatController::class,'index']);
+    Route::get('/chat/{channel}/messages',[\App\Http\Controllers\ChatController::class,'messages'])->whereNumber('channel')->middleware('throttle:live');
+    Route::post('/chat/{channel}/messages',[\App\Http\Controllers\ChatController::class,'send'])->whereNumber('channel')->middleware('throttle:30,1');
+    Route::get('/chat/photo/{message}',[\App\Http\Controllers\ChatController::class,'photo'])->whereNumber('message');
     Route::get('/chats/{channel}/open',[\App\Http\Controllers\ClubChatController::class,'open'])->whereNumber('channel')->middleware('throttle:30,1');
     Route::post('/integrations/{channel}/invite-link',[\App\Http\Controllers\ClubChatController::class,'setLink'])->whereNumber('channel');
     Route::get('/reports/monthly',[\App\Http\Controllers\ReportController::class,'monthly']);

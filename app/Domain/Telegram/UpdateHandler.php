@@ -17,16 +17,20 @@ final class UpdateHandler
 {
     private const MAX_PHOTO = 10 * 1024 * 1024;
 
-    public function __construct(private TelegramApi $api, private LinkFollowups $followups, private OpenTicket $open, private PersonalLink $personal) {}
+    public function __construct(private TelegramApi $api, private LinkFollowups $followups, private OpenTicket $open, private PersonalLink $personal, private ChatLog $chat) {}
 
     public function handle(string $token, array $u): void
     {
         $hash = TelegramApi::hash($token);
-        $chat = $u['message']['chat'] ?? $u['my_chat_member']['chat'] ?? $u['channel_post']['chat'] ?? $u['callback_query']['message']['chat'] ?? null;
+        $chat = $u['message']['chat'] ?? $u['edited_message']['chat'] ?? $u['my_chat_member']['chat'] ?? $u['channel_post']['chat'] ?? $u['callback_query']['message']['chat'] ?? null;
         if (is_array($chat) && in_array($chat['type'] ?? '', ['group', 'supergroup', 'channel'], true)) {
             DB::table('telegram_seen_chats')->upsert([['token_hash' => $hash, 'chat_id' => (string) $chat['id'],
                 'title' => mb_substr((string) ($chat['title'] ?? $chat['id']), 0, 255), 'type' => (string) $chat['type'], 'seen_at' => now()]],
                 ['token_hash', 'chat_id'], ['title', 'type', 'seen_at']);
+        }
+        // The group is mirrored into C+club's chat; a failure there must not stop ticket intake.
+        foreach (['message' => false, 'edited_message' => true] as $key => $edited) {
+            if (isset($u[$key])) { try { $this->chat->ingest($token, $hash, $u[$key], $edited); } catch (\Throwable $e) { report($e); } }
         }
         if (isset($u['callback_query'])) $this->callback($token, $hash, $u['callback_query']);
         elseif (isset($u['message']) && ! $this->personal->handle($token, $hash, $u['message'])) $this->message($token, $hash, $u['message']);
@@ -196,7 +200,9 @@ final class UpdateHandler
         $params = ['chat_id' => $chatId, 'text' => $text];
         if ($replyTo) $params['reply_parameters'] = ['message_id' => (int) $replyTo, 'allow_sending_without_reply' => true];
         $r = $this->api->call($token, 'sendMessage', $params);
-        return $r['ok'] && isset($r['result']['message_id']) ? (string) $r['result']['message_id'] : null;
+        $id = $r['ok'] && isset($r['result']['message_id']) ? (string) $r['result']['message_id'] : null;
+        if ($id) ChatLog::bot(TelegramApi::hash($token), $chatId, $id, $text);
+        return $id;
     }
 
     /** «ПК 12», «pc-027», «место 5», «комп 3» → the club's PC with that number. */

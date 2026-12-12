@@ -54,7 +54,7 @@ class ClubChatTest extends TestCase
         DB::table('telegram_seen_chats')->insert(['token_hash' => $spotGroup->token_hash, 'chat_id' => $spotGroup->chat_id, 'title' => 'SPOT техподдержка', 'type' => 'supergroup', 'seen_at' => now()]);
 
         $eng = User::factory()->create(['role' => 'specialist']); $eng->clubs()->attach($this->spot);
-        $this->assertSame([['id' => $spotGroup->id, 'club_id' => $this->spot->id, 'club' => 'SPOT Gaming', 'title' => 'SPOT техподдержка']], ClubChat::forUser($eng));
+        $this->assertSame([['id' => $spotGroup->id, 'club_id' => $this->spot->id, 'club' => 'SPOT Gaming', 'title' => 'SPOT техподдержка', 'unread' => 0]], ClubChat::forUser($eng));
         $owner = User::factory()->create(['role' => 'owner']);
         $this->assertSame([$spotGroup->id, $teamGroup->id], array_column(ClubChat::forUser($owner), 'id'));
 

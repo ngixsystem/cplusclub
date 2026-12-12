@@ -39,7 +39,7 @@ class PollTelegram implements ShouldQueue, ShouldBeUnique
                 DB::table('telegram_bot_state')->insertOrIgnore(['token_hash' => $hash]);
                 $offset = (int) DB::table('telegram_bot_state')->where('token_hash', $hash)->value('update_offset');
                 $r = $api->call($bot->bot_token, 'getUpdates', ['offset' => $offset, 'timeout' => $wait, 'limit' => 50,
-                    'allowed_updates' => ['message', 'callback_query', 'my_chat_member']], $wait + 10);
+                    'allowed_updates' => ['message', 'edited_message', 'callback_query', 'my_chat_member']], $wait + 10);
                 if (! $r['ok']) {
                     $error = match ($r['status']) { 409 => 'webhook', 401, 404 => 'token', 429 => 'rate', default => 'unavailable' };
                     DB::table('telegram_bot_state')->where('token_hash', $hash)->update(['last_error' => $error, 'polled_at' => now()]);

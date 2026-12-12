@@ -33,6 +33,7 @@ Artisan::command('cclub:icafe-boot {club}', function () {
     $r = app(\App\Domain\Monitoring\IcafeBootTelemetry::class)->collect($club);
     $this->info(sprintf('%s: Boot %s, matched %d PCs, unmatched %d.', $club->name, $r['supported'] ? 'on' : 'off', $r['matched'], $r['unmatched']));
 })->purpose('Pull CPU/GPU temperatures for a club from iCafeCloud Boot once');
+Schedule::call(fn () => \App\Domain\Telegram\ChatLog::prune())->name('chat-prune')->dailyAt('21:40')->withoutOverlapping();
 // Training reminders in personal Telegram chats: 10:10 Tashkent.
 Schedule::call(fn () => app(\App\Domain\Knowledge\TrainingAssignments::class)->remind())->name('training-reminders')->dailyAt('05:10')->withoutOverlapping();
 Artisan::command('cclub:training-reminders', function () {

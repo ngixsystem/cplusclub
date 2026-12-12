@@ -33,6 +33,21 @@ final class TelegramApi
         }
     }
 
+    /** A multipart call with one file (sendPhoto). Same result shape as call(). */
+    public function upload(string $token, string $method, array $params, string $field, string $bytes, string $filename, int $timeout = 60): array
+    {
+        if (self::fake()) return ['ok' => true, 'status' => 200, 'result' => ['message_id' => random_int(1, 2_000_000_000)]];
+        try {
+            $r = Http::connectTimeout(5)->timeout($timeout)->attach($field, $bytes, $filename)
+                ->post('https://api.telegram.org/bot'.$token.'/'.$method, array_map(fn ($v) => (string) $v, $params));
+            if ($r->status() === 429) return ['ok' => false, 'status' => 429, 'retry_after' => max(1, min(86400, (int) $r->json('parameters.retry_after', 60)))];
+            return ['ok' => $r->successful() && $r->json('ok') === true, 'status' => $r->status(), 'result' => $r->json('result'),
+                'description' => mb_substr((string) $r->json('description', ''), 0, 200)];
+        } catch (\Throwable) {
+            return ['ok' => false, 'status' => null, 'ambiguous' => true];
+        }
+    }
+
     /** Downloads a file the bot received (photo). Null when it is too big or unavailable. */
     public function download(string $token, string $fileId, int $maxBytes): ?string
     {
