@@ -402,6 +402,27 @@ try {
     foreach ($g in $todo) { $g.State = 'updating' }
     Send-Report $launcherEvents $false
 
+    # SteamCMD запускается без консоли: ввод закрыт, чтобы он никогда не ждал пароль, и с ограничением по времени.
+    function Invoke-SteamCmd([string[]]$a, [int]$minutes) {
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = $steamcmd
+        $psi.Arguments = ($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.RedirectStandardInput = $true
+        $p = [Diagnostics.Process]::Start($psi)
+        $p.StandardInput.Close()
+        $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+        $timedOut = -not $p.WaitForExit($minutes * 60000)
+        if ($timedOut) { try { $p.Kill() } catch {} ; $p.WaitForExit(10000) | Out-Null }
+        $text = $o.Result + $e.Result
+        if ($timedOut) { $text += "`nTIMEOUT after $minutes min" }
+        return $text
+    }
+    # Вошёл ли SteamCMD в аккаунт: после ручного входа логин сохраняется в steamcmd\config\config.vdf.
+    $vdf = Join-Path (Split-Path $steamcmd) 'config\config.vdf'
+    $known = ''
+    if (Test-Path $vdf) { $known = [IO.File]::ReadAllText($vdf) }
+
     $events = @()
     foreach ($g in $todo) {
         $user = [string]$cfg.steamUser
@@ -413,6 +434,12 @@ try {
             $events += @{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; message = $g.Error }
             continue
         }
+        if ($known -notmatch ('"' + [regex]::Escape($user) + '"')) {
+            # Без сохранённого входа SteamCMD спросил бы пароль — не запускаем, только показываем в C+CLub.
+            $g.State = 'failed'; $g.Error = "SteamCMD ещё не вошёл в аккаунт «$user». Один раз выполните вручную: steamcmd +login $user +quit"
+            Write-Log ("{0}: {1}" -f $g.Name, $g.Error) 'ERROR'
+            continue
+        }
 
         $gameDir = Join-Path (Join-Path $g.Library 'steamapps\common') $g.InstallDir
         Write-Log ("Обновляю {0} в {1}..." -f $g.Name, $gameDir)
@@ -420,7 +447,7 @@ try {
         $args_ = @('+force_install_dir', $gameDir, '+login', $user, '+app_update', $g.Id)
         if ($g.Latest -and $g.Latest -eq $g.Build) { $args_ += 'validate' }   # «Проверить» из админки: сверка файлов
         $args_ += '+quit'
-        $out = & $steamcmd @args_ 2>&1 | Out-String
+        $out = Invoke-SteamCmd $args_ 360
         $mins = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
         [IO.File]::AppendAllText((Join-Path $LogDir ('steamcmd-{0}.log' -f (Get-Date -Format 'yyyyMMdd'))), $out, $Utf8)
 
@@ -444,7 +471,9 @@ try {
             continue
         } elseif ($out -match 'No subscription') {
             $err = "У аккаунта «$user» нет этой игры. Укажите нужный аккаунт в appUsers."
-        } elseif ($out -match 'Login Failure|Invalid Password|Two-factor|password:|Steam Guard') {
+        } elseif ($out -match 'TIMEOUT after') {
+            $err = 'SteamCMD не закончил за 6 часов и был остановлен. Проверьте журнал steamcmd-*.log.'
+        } elseif ($out -match 'Login Failure|Invalid Password|Two-factor|password:|Steam Guard|Cached credentials not found') {
             $err = "SteamCMD не вошёл в аккаунт «$user». Войдите вручную ещё раз: steamcmd +login $user +quit"
         } elseif ($out -match 'Not enough disk space|0x202') {
             $err = 'Не хватает места на диске для обновления.'
