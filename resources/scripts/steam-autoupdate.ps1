@@ -390,11 +390,19 @@ try {
         }
         $launcherStatus += @{ key = $src; name = $LauncherNames[$src]; running = $tankRunning[$src]; auto_update = $tankAuto[$src] }
     }
-    foreach ($dir in Find-TankGames) {
-        $t = [IO.File]::ReadAllText((Join-Path $dir 'game_info.xml'))
+    # Файл может быть занят лаунчером, который как раз обновляет игру: читаем с общим доступом.
+    function Read-Shared([string]$path) {
+        $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite,Delete')
+        try { return (New-Object IO.StreamReader($fs, $Utf8)).ReadToEnd() } finally { $fs.Dispose() }
+    }
+    $tankDirs = @(Find-TankGames)
+    Write-Log ('Игры Lesta/Wargaming: ' + $(if ($tankDirs.Count) { $tankDirs -join '; ' } else { 'не найдены' }))
+    foreach ($dir in $tankDirs) {
+        try { $t = Read-Shared (Join-Path $dir 'game_info.xml') }
+        catch { Write-Log ("Не удалось прочитать {0}\game_info.xml: {1}" -f $dir, $_.Exception.Message) 'WARN'; continue }
         $id = [regex]::Match($t, '<id>\s*([^<\s]+)\s*</id>').Groups[1].Value
         $ver = [regex]::Match($t, '<version name="client" installed="([^"]*)" available="([^"]*)"')
-        if (-not $id -or -not $ver.Success) { continue }
+        if (-not $id -or -not $ver.Success) { Write-Log ("{0}: в game_info.xml нет id или версии клиента" -f $dir) 'WARN'; continue }
         # Чей лаунчер: игры Lesta (Мир танков, Мир кораблей, Tanks Blitz) — по id и по папке.
         $src = $(if ($id -match '^(MT|MK|TB)\.' -or $id -match '\.RU\.' -or $dir -match 'Lesta') { 'lesta' } else { 'wargaming' })
         $running = [bool]$tankRunning[$src]
