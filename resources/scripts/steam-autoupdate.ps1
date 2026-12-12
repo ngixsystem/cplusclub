@@ -77,6 +77,47 @@ function Find-Launchers {
     return $r
 }
 
+# Библиотеки Steam: из настроек самого Steam (libraryfolders.vdf) и папки steamapps на дисках (до 2 уровней).
+function Find-SteamLibraries {
+    $cand = New-Object System.Collections.Generic.List[string]
+    foreach ($k in 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam', 'HKLM:\SOFTWARE\Valve\Steam') {
+        try {
+            $root = (Get-ItemProperty $k -ErrorAction Stop).InstallPath
+            if (-not $root) { continue }
+            $cand.Add($root)
+            $vdf = Join-Path $root 'steamapps\libraryfolders.vdf'
+            if (Test-Path $vdf) {
+                foreach ($m in [regex]::Matches([IO.File]::ReadAllText($vdf), '"path"\s+"([^"]+)"')) { $cand.Add(($m.Groups[1].Value -replace '\\\\', '\')) }
+            }
+        } catch {}
+    }
+    foreach ($d in (Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })) {
+        foreach ($dir in Get-ChildItem $d.Root -Directory -Depth 2 -Filter 'steamapps' -ErrorAction SilentlyContinue) { $cand.Add($dir.Parent.FullName) }
+    }
+    $seen = @{}
+    $out = @()
+    foreach ($c in $cand) {
+        $c = $c.TrimEnd('\')
+        if (-not $c -or $seen.ContainsKey($c.ToLower()) -or $c -match '\\steamapps\\common\\' -or $c -match 'CClubSteamUpdate') { continue }
+        $seen[$c.ToLower()] = $true
+        if (Test-Path (Join-Path $c 'steamapps\appmanifest_*.acf')) { $out += $c }
+    }
+    return $out
+}
+
+# Папки игр Lesta и Wargaming: в них лежит game_info.xml (ищем на всех дисках до 2 уровней вглубь).
+function Find-TankGames {
+    $out = @()
+    foreach ($d in (Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })) {
+        foreach ($dir in @(Get-Item $d.Root) + @(Get-ChildItem $d.Root -Directory -Depth 1 -ErrorAction SilentlyContinue)) {
+            foreach ($g in Get-ChildItem $dir.FullName -Directory -ErrorAction SilentlyContinue) {
+                if (Test-Path (Join-Path $g.FullName 'game_info.xml')) { $out += $g.FullName }
+            }
+        }
+    }
+    return @($out | Select-Object -Unique)
+}
+
 # ---------------------------------------------------------------- установка
 if ($Install) {
     if (-not (Test-Admin)) { throw 'Запустите PowerShell от имени администратора.' }
@@ -107,13 +148,7 @@ if ($Install) {
 
     if (-not (Test-Path $CfgPath)) {
         # Библиотеки Steam, найденные на дисках сервера (папки, где есть steamapps\appmanifest_*.acf).
-        $found = @()
-        foreach ($d in (Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 })) {
-            foreach ($p in @('Steam', 'SteamLibrary', 'Games\Steam', 'Games\SteamLibrary', 'Program Files (x86)\Steam')) {
-                $root = Join-Path $d.Root $p
-                if (Test-Path (Join-Path $root 'steamapps\appmanifest_*.acf')) { $found += $root }
-            }
-        }
+        $found = @(Find-SteamLibraries)
         $cfg = [ordered]@{
             libraries        = @($found)        # папки библиотек Steam (внутри них лежит steamapps)
             steamUser        = ''               # логин Steam-аккаунта, на котором куплены игры
@@ -251,6 +286,16 @@ try {
         if ($m.Success) { return $m.Groups[1].Value } else { return $null }
     }
 
+    # Список библиотек пуст — находим их сами и запоминаем в config.json.
+    if (-not @($cfg.libraries | Where-Object { $_ }).Count) {
+        $libs = @(Find-SteamLibraries)
+        if ($libs.Count) {
+            $cfg.libraries = $libs
+            if (-not $DryRun) { [IO.File]::WriteAllText($CfgPath, ($cfg | ConvertTo-Json -Depth 4), $Utf8) }
+            Write-Log ('Найдены библиотеки Steam: ' + ($libs -join ', '))
+        } else { Write-Log 'Библиотеки Steam не найдены — укажите их в libraries в config.json.' 'WARN' }
+    }
+
     # Установленные игры: appmanifest_*.acf в каждой библиотеке.
     $games = @()
     foreach ($lib in @($cfg.libraries)) {
@@ -285,17 +330,41 @@ try {
             $m = [regex]::Match($y, 'product_install_full_path:\s*"([^"]+)"')
             $exe = if ($m.Success) { Join-Path ($m.Groups[1].Value -replace '/', '\') 'ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe' } else { $null }
             if ($exe -and (Test-Path -LiteralPath $exe)) {
-                $vi = (Get-Item -LiteralPath $exe).VersionInfo
-                $localText = (@($vi.ProductVersion, $vi.FileVersion) | Where-Object { $_ }) -join ' '
-                $localCl = ([regex]::Matches($localText, '\d{5,}') | ForEach-Object { $_.Value } | Select-Object -Last 1)
+                $item = Get-Item -LiteralPath $exe
+                # Версия зашита в сам файл игры строкой «release-13.11-shipping-…-6022148». Читаем файл
+                # только когда он изменился, результат запоминаем в valorant.json.
+                $vcache = Join-Path $Home_ 'valorant.json'
+                $ticks = [string]$item.LastWriteTimeUtc.Ticks
+                $localVer = $null; $localCl = $null
+                $cached = $null
+                try { $cached = Get-Content $vcache -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
+                if ($cached -and [string]$cached.ticks -eq $ticks) { $localVer = $cached.version; $localCl = $cached.cl }
+                else {
+                    $fs = $null
+                    try {
+                        $fs = [IO.File]::Open($exe, 'Open', 'Read', 'ReadWrite')
+                        $latin = [Text.Encoding]::GetEncoding(28591)
+                        $buf = New-Object byte[] (16MB); $tail = ''
+                        while (($n = $fs.Read($buf, 0, $buf.Length)) -gt 0) {
+                            $chunk = $tail + $latin.GetString($buf, 0, $n)
+                            $mm = [regex]::Match($chunk, 'release-(\d{2}\.\d{2})-shipping-\d+-(\d{5,})')
+                            if ($mm.Success) { $localCl = $mm.Groups[2].Value; $localVer = $mm.Groups[1].Value + '.00.' + $localCl; break }
+                            $tail = $chunk.Substring([Math]::Max(0, $chunk.Length - 200))
+                        }
+                    } catch {} finally { if ($fs) { $fs.Dispose() } }
+                    if (-not $DryRun) { [IO.File]::WriteAllText($vcache, (@{ ticks = $ticks; version = $localVer; cl = $localCl } | ConvertTo-Json), $Utf8) }
+                }
                 $g = [pscustomobject]@{ Source = 'riot'; Key = 'valorant'; Name = 'VALORANT'; Build = $null; Latest = $null; State = 'unknown'; Error = $null }
-                $g.Build = if ($vi.FileVersion) { [string]$vi.FileVersion } else { 'файл от ' + (Get-Item -LiteralPath $exe).LastWriteTime.ToString('dd.MM.yyyy') }
+                $g.Build = if ($localVer) { $localVer } else { 'файл от ' + $item.LastWriteTime.ToString('dd.MM.yyyy') }
                 try {
                     # Последняя версия — по справочнику valorant-api.com (сторонний, не Riot).
                     $v = (Invoke-RestMethod 'https://valorant-api.com/v1/version' -TimeoutSec 20 -UseBasicParsing).data
                     $g.Latest = [string]$v.version
                     $remoteCl = ([regex]::Matches(([string]$v.version + ' ' + [string]$v.riotClientVersion), '\d{5,}') | ForEach-Object { $_.Value } | Select-Object -Last 1)
-                    if ($localCl -and $remoteCl) { if ($localCl -eq $remoteCl) { $g.State = 'ok' } elseif ($running) { $g.State = 'updating' } else { $g.State = 'outdated' } }
+                    $fresh = $null
+                    if ($localCl -and $remoteCl) { $fresh = ($localCl -eq $remoteCl) }
+                    elseif ($v.buildDate) { $fresh = ($item.LastWriteTimeUtc -ge ([datetime]$v.buildDate).ToUniversalTime().AddHours(-12)) }   # нет номера — сравниваем дату файла с датой сборки
+                    if ($fresh -eq $true) { $g.State = 'ok' } elseif ($fresh -eq $false) { $g.State = $(if ($running) { 'updating' } else { 'outdated' }) }
                 } catch { Write-Log ('VALORANT: не удалось узнать последнюю версию — ' + $_.Exception.Message) 'WARN' }
                 if (-not $running) { $g.Error = 'Riot Client не запущен — Valorant не обновится.' }
                 elseif ($auto -eq $false) { $g.Error = 'В Riot Client выключено автообновление Valorant: Настройки → VALORANT → включить автообновление.' }
@@ -305,34 +374,40 @@ try {
         $launcherStatus += @{ key = 'riot'; name = 'Riot Client'; running = $running; auto_update = $auto }
     }
     $tankNames = @{ 'MT.RU.PRODUCTION' = 'Мир танков'; 'MT.PT.PRODUCTION' = 'Мир танков · общий тест'; 'WOT.EU.PRODUCTION' = 'World of Tanks (EU)';
-        'WOT.NA.PRODUCTION' = 'World of Tanks (NA)'; 'WOT.ASIA.PRODUCTION' = 'World of Tanks (Asia)'; 'WOWS.WW.PRODUCTION' = 'World of Warships'; 'MK.RU.PRODUCTION' = 'Мир кораблей' }
+        'WOT.NA.PRODUCTION' = 'World of Tanks (NA)'; 'WOT.ASIA.PRODUCTION' = 'World of Tanks (Asia)'; 'WOWS.WW.PRODUCTION' = 'World of Warships'; 'MK.RU.PRODUCTION' = 'Мир кораблей';
+        'WOTB.WW.PRODUCTION' = 'World of Tanks Blitz'; 'WOTB.RU.PRODUCTION' = 'Tanks Blitz'; 'TB.RU.PRODUCTION' = 'Tanks Blitz' }
+    $tankRunning = @{}
+    $tankAuto = @{}
     foreach ($src in 'lesta', 'wargaming') {
         if (-not ($lc -and $lc.PSObject.Properties[$src] -and $lc.$src)) { continue }
         $exe = [string]$lc.$src
-        $running = Test-Running $exe
-        $auto = $null
+        $tankRunning[$src] = Test-Running $exe
+        $tankAuto[$src] = $null
         $prefs = Join-Path (Split-Path $exe) 'preferences.xml'
         if (Test-Path $prefs) {
             $m = [regex]::Match([IO.File]::ReadAllText($prefs), '(?i)<[a-z_]*auto_?update[a-z_]*>\s*(true|false|0|1)\s*<')
-            if ($m.Success) { $auto = $m.Groups[1].Value -in @('true', '1') }
+            if ($m.Success) { $tankAuto[$src] = $m.Groups[1].Value -in @('true', '1') }
         }
-        $launcherStatus += @{ key = $src; name = $LauncherNames[$src]; running = $running; auto_update = $auto }
-        # Игры лежат рядом с папкой GameCenter: <…>\Lesta Games\World_of_Tanks и т.п.
-        foreach ($dir in Get-ChildItem (Split-Path (Split-Path $exe)) -Directory -ErrorAction SilentlyContinue) {
-            $info = Join-Path $dir.FullName 'game_info.xml'
-            if (-not (Test-Path $info)) { continue }
-            $t = [IO.File]::ReadAllText($info)
-            $id = [regex]::Match($t, '<id>\s*([^<\s]+)\s*</id>').Groups[1].Value
-            $ver = [regex]::Match($t, '<version name="client" installed="([^"]*)" available="([^"]*)"')
-            if (-not $id -or -not $ver.Success) { continue }
-            $g = [pscustomobject]@{ Source = $src; Key = $id; Name = $(if ($tankNames[$id]) { $tankNames[$id] } else { $id }); Build = $ver.Groups[1].Value; Latest = $ver.Groups[2].Value; State = 'ok'; Error = $null }
-            if ($g.Build -ne $g.Latest) { $g.State = $(if ($running) { 'updating' } else { 'outdated' }) }
-            if (-not $running) {
-                $g.Error = $LauncherNames[$src] + ' не запущен — новые версии не проверяются и не скачиваются.'
-                if ($g.State -eq 'ok') { $g.State = 'unknown' }
-            } elseif ($auto -eq $false) { $g.Error = 'В ' + $LauncherNames[$src] + ' выключено автообновление игр.' }
-            $other += $g
-        }
+        $launcherStatus += @{ key = $src; name = $LauncherNames[$src]; running = $tankRunning[$src]; auto_update = $tankAuto[$src] }
+    }
+    foreach ($dir in Find-TankGames) {
+        $t = [IO.File]::ReadAllText((Join-Path $dir 'game_info.xml'))
+        $id = [regex]::Match($t, '<id>\s*([^<\s]+)\s*</id>').Groups[1].Value
+        $ver = [regex]::Match($t, '<version name="client" installed="([^"]*)" available="([^"]*)"')
+        if (-not $id -or -not $ver.Success) { continue }
+        # Чей лаунчер: игры Lesta (Мир танков, Мир кораблей, Tanks Blitz) — по id и по папке.
+        $src = $(if ($id -match '^(MT|MK|TB)\.' -or $id -match '\.RU\.' -or $dir -match 'Lesta') { 'lesta' } else { 'wargaming' })
+        $running = [bool]$tankRunning[$src]
+        $g = [pscustomobject]@{ Source = $src; Key = $id; Name = $(if ($tankNames[$id]) { $tankNames[$id] } else { $id }); Build = $ver.Groups[1].Value; Latest = $ver.Groups[2].Value; State = 'ok'; Error = $null }
+        if ($g.Build -ne $g.Latest) { $g.State = $(if ($running) { 'updating' } else { 'outdated' }) }
+        if (-not $tankRunning.ContainsKey($src)) {
+            $g.Error = $LauncherNames[$src] + ' не найден на сервере — игра не обновится сама.'
+            if ($g.State -eq 'ok') { $g.State = 'unknown' }
+        } elseif (-not $running) {
+            $g.Error = $LauncherNames[$src] + ' не запущен — новые версии не проверяются и не скачиваются.'
+            if ($g.State -eq 'ok') { $g.State = 'unknown' }
+        } elseif ($tankAuto[$src] -eq $false) { $g.Error = 'В ' + $LauncherNames[$src] + ' выключено автообновление игр.' }
+        $other += $g
     }
 
     # Версия игры лаунчера изменилась с прошлой проверки — значит, она обновилась: сообщаем в C+CLub.
