@@ -482,18 +482,112 @@ try {
     if (Get-Process steam -ErrorAction SilentlyContinue) {
         Write-Log 'На сервере запущен клиент Steam. Если он тоже обновляет эту библиотеку, они будут мешать друг другу — отключите в нём автообновление или закройте его.' 'WARN'
     }
-    foreach ($g in $todo) { $g.State = 'queued' }
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    # Вошёл ли SteamCMD в аккаунт: после ручного входа логин сохраняется в steamcmd\config\config.vdf.
+    $vdf = Join-Path (Split-Path $steamcmd) 'config\config.vdf'
+    $known = ''
+    if (Test-Path $vdf) { $known = [IO.File]::ReadAllText($vdf) }
+    # Steam ответил «Rate Limit Exceeded» — 30 минут не входим, чтобы не продлевать блокировку.
+    $pausePath = Join-Path $Home_ 'steam-pause.txt'
+    $pausedUntil = $null
+    try { $pausedUntil = [datetime]::Parse((Get-Content $pausePath -Raw).Trim(), $inv, [Globalization.DateTimeStyles]::RoundtripKind) } catch {}
+    if ($pausedUntil -and $pausedUntil -lt (Get-Date)) { $pausedUntil = $null }
+    # Игры, которых нет в аккаунте: помним сутки, чтобы не входить в Steam ради них при каждой проверке.
+    $nsPath = Join-Path $Home_ 'not-owned.json'
+    $notOwned = @{}
+    try { (Get-Content $nsPath -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $notOwned[$_.Name] = $_.Value } } catch {}
+    function Save-NotOwned { if (-not $DryRun) { [IO.File]::WriteAllText($nsPath, ($notOwned | ConvertTo-Json -Depth 3), $Utf8) } }
+
+    $events = New-Object System.Collections.ArrayList
+    $groups = [ordered]@{}
+    foreach ($g in $todo) {
+        $user = [string]$cfg.steamUser
+        if ($cfg.appUsers -and $cfg.appUsers.PSObject.Properties[$g.Id]) { $user = [string]$cfg.appUsers.($g.Id) }
+        $g | Add-Member User $user -Force
+        $g | Add-Member From $g.Build -Force
+        $isForced = $Force -or ($forced -contains $g.Id)
+        $ns = $notOwned[$g.Id]
+        if (-not $user) { $g.State = 'failed'; $g.Error = 'Не указан логин Steam в config.json.'; continue }
+        if ($known -notmatch ('"' + [regex]::Escape($user) + '"')) {
+            # Без сохранённого входа SteamCMD спросил бы пароль — не запускаем, только показываем в C+CLub.
+            $g.State = 'failed'; $g.Error = "SteamCMD ещё не вошёл в аккаунт «$user». Один раз выполните вручную: steamcmd +login $user +quit"; continue
+        }
+        if ($ns -and $ns.user -eq $user -and -not $isForced -and ([datetime]$ns.at -gt (Get-Date).AddHours(-24))) {
+            $g.State = 'not_owned'; $g.Error = "Нет в аккаунте «$user»"; continue
+        }
+        if ($pausedUntil) {
+            $g.State = 'outdated'; $g.Error = 'Steam временно ограничил вход. Повтор после ' + $pausedUntil.ToString('HH:mm') + '.'; continue
+        }
+        $g.State = 'queued'
+        if (-not $groups.Contains($user)) { $groups[$user] = New-Object System.Collections.ArrayList }
+        [void]$groups[$user].Add($g)
+    }
     Send-Report $launcherEvents $false
 
-    # SteamCMD запускается без консоли: ввод закрыт, чтобы он никогда не ждал пароль, и с ограничением по времени.
     # Прогресс обновления для полоски в C+CLub (не чаще раза в 10 секунд; ошибки связи не мешают обновлению).
     function Send-Progress($game, [string]$stage, [double]$pct, [int64]$done, [int64]$total) {
         if (-not $linked) { return }
         try { Invoke-CClub 'POST' 'progress' @{ source = 'steam'; key = [string]$game.Id; progress = [math]::Round($pct, 2); done = $done; total = $total; stage = $stage } | Out-Null } catch {}
     }
-    # SteamCMD запускается без консоли: ввод закрыт, чтобы он никогда не ждал пароль; вывод читается построчно,
-    # строки «Update state (0x61) downloading, progress: 45.20 (123 / 456)» идут в полоску прогресса.
-    function Invoke-SteamCmd([string[]]$a, [int]$minutes, $game) {
+
+    # Итог по одной игре: перенос appmanifest, статус, событие для C+CLub.
+    function Complete-Game($g, [bool]$ok, [string]$msg, [double]$mins) {
+        if ($ok) {
+            # SteamCMD пишет свой appmanifest в <папка игры>\steamapps. Переносим его в библиотеку,
+            # чтобы Steam на клиентах видел новую сборку и не пытался обновлять игру сам.
+            $cmdManifest = Join-Path $g.GameDir ("steamapps\appmanifest_{0}.acf" -f $g.Id)
+            if (Test-Path $cmdManifest) {
+                $t = [IO.File]::ReadAllText($cmdManifest)
+                $t = [regex]::Replace($t, '("installdir"\s+")[^"]*(")', { param($m) $m.Groups[1].Value + $g.InstallDir + $m.Groups[2].Value })
+                Copy-Item -LiteralPath $g.Manifest -Destination ($g.Manifest + '.bak') -Force
+                [IO.File]::WriteAllText($g.Manifest, $t, $Utf8)
+                $nb = Get-AcfValue $t 'buildid'
+                if ($nb) { $g.Build = $nb }
+            }
+            $g.State = 'ok'; $g.Error = $null
+            if ($g.Latest -and $g.Build -ne $g.Latest) { $g.State = 'outdated' }
+            $notOwned.Remove($g.Id)
+            Write-Log ("Готово: {0} — сборка {1}, {2} мин." -f $g.Name, $g.Build, $mins)
+            [void]$events.Add(@{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $true; from = $g.From; to = $g.Build; minutes = $mins })
+        } elseif ($msg -eq 'not_owned') {
+            $g.State = 'not_owned'; $g.Error = "Нет в аккаунте «$($g.User)»"
+            $notOwned[$g.Id] = @{ user = $g.User; at = (Get-Date).ToString('o') }
+            Write-Log ("{0}: нет в аккаунте {1}" -f $g.Name, $g.User) 'WARN'
+        } else {
+            $g.State = 'failed'; $g.Error = $msg
+            Write-Log ("{0}: {1}" -f $g.Name, $msg) 'ERROR'
+            [void]$events.Add(@{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $false; from = $g.From; to = $g.Latest; minutes = $mins; message = $msg })
+        }
+    }
+
+    # Понятная причина вместо кода SteamCMD.
+    function Get-SteamReason([string]$text) {
+        if ($text -match 'No subscription') { return 'not_owned' }
+        if ($text -match 'Not enough disk space|0x202\b') { return 'Не хватает места на диске.' }
+        if ($text -match 'Disk write failure|0x6\b') { return 'Ошибка записи на диск: файлы игры заняты (игра запущена?) или нет прав.' }
+        if ($text -match 'Missing file permissions') { return 'Нет прав на запись в папку игры.' }
+        if ($text -match '0x402\b|0x602\b|0x10E\b|Failed to download|Timeout') { return 'Обрыв загрузки. Повторим при следующей проверке.' }
+        $c = [regex]::Match($text, 'state is (0x[0-9a-fA-F]+)')
+        if ($c.Success) { return 'SteamCMD не смог обновить игру (код ' + $c.Groups[1].Value + '). Повторим при следующей проверке.' }
+        return 'SteamCMD не смог обновить игру. Подробности — в logs\steamcmd-*.log.'
+    }
+
+    # Один запуск SteamCMD и один вход на всю очередь аккаунта: Steam ограничивает частые входы.
+    # Вывод читается построчно: прогресс идёт в полоску, итог каждой игры — сразу в C+CLub.
+    foreach ($user in @($groups.Keys)) {
+        $queue = @($groups[$user])
+        $a = New-Object System.Collections.ArrayList
+        $first = $true
+        foreach ($g in $queue) {
+            $g | Add-Member GameDir (Join-Path (Join-Path $g.Library 'steamapps\common') $g.InstallDir) -Force
+            [void]$a.AddRange(@('+force_install_dir', $g.GameDir))
+            if ($first) { [void]$a.AddRange(@('+login', $user)); $first = $false }
+            [void]$a.AddRange(@('+app_update', $g.Id))
+            if ($g.Latest -and $g.Latest -eq $g.Build) { [void]$a.Add('validate') }   # «Проверить» из админки: сверка файлов
+        }
+        [void]$a.Add('+quit')
+        Write-Log ("SteamCMD ({0}): обновляю {1} игр — {2}" -f $user, $queue.Count, (($queue | ForEach-Object { $_.Name }) -join ', '))
+
         $psi = New-Object Diagnostics.ProcessStartInfo
         $psi.FileName = $steamcmd
         $psi.Arguments = ($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
@@ -501,23 +595,37 @@ try {
         $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.RedirectStandardInput = $true
         $p = [Diagnostics.Process]::Start($psi)
         $p.StandardInput.Close()
-        $e = $p.StandardError.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
         $sb = New-Object Text.StringBuilder
-        $deadline = (Get-Date).AddMinutes($minutes)
-        $lastSent = [datetime]::MinValue
-        $lastPing = Get-Date
-        $timedOut = $false
-        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $deadline = (Get-Date).AddHours(12)
+        $lastSent = [datetime]::MinValue; $lastPing = Get-Date; $timedOut = $false
+        $ci = 0; $gameStart = Get-Date; $loginError = $null; $chunk = New-Object Text.StringBuilder
+        $queue[0].State = 'updating'; Send-Report @() $false
         $pending = $p.StandardOutput.ReadLineAsync()
         while ($true) {
             if ($pending.Wait(1000)) {
                 $line = $pending.Result
                 if ($null -eq $line) { break }
-                [void]$sb.AppendLine($line)
+                [void]$sb.AppendLine($line); [void]$chunk.AppendLine($line)
+                if ($line -match 'Rate Limit Exceeded') { $loginError = 'rate' }
+                elseif ($line -match 'Login Failure|Invalid Password|Two-factor|Cached credentials not found|Steam Guard') { $loginError = 'login' }
                 $m = [regex]::Match($line, 'Update state \(0x[0-9a-fA-F]+\) ([a-zA-Z ]+), progress: ([\d.]+) \((\d+) / (\d+)\)')
-                if ($m.Success -and $game -and ((Get-Date) - $lastSent).TotalSeconds -ge 10) {
-                    Send-Progress $game $m.Groups[1].Value.Trim() ([double]::Parse($m.Groups[2].Value, $inv)) ([int64]$m.Groups[3].Value) ([int64]$m.Groups[4].Value)
+                if ($m.Success -and $ci -lt $queue.Count -and ((Get-Date) - $lastSent).TotalSeconds -ge 10) {
+                    Send-Progress $queue[$ci] $m.Groups[1].Value.Trim() ([double]::Parse($m.Groups[2].Value, $inv)) ([int64]$m.Groups[3].Value) ([int64]$m.Groups[4].Value)
                     $lastSent = Get-Date
+                }
+                $r = [regex]::Match($line, "(Success! App '(\d+)' (fully installed|already up to date))|(Error! App '(\d+)' state is)|(ERROR! Failed to install app '(\d+)')")
+                if ($r.Success) {
+                    $id = @($r.Groups[2].Value, $r.Groups[5].Value, $r.Groups[7].Value) | Where-Object { $_ } | Select-Object -First 1
+                    $g = $queue | Where-Object { $_.Id -eq $id } | Select-Object -First 1
+                    if ($g -and $g.State -in @('updating', 'queued')) {
+                        $mins = [math]::Round(((Get-Date) - $gameStart).TotalMinutes, 1)
+                        if ($r.Groups[1].Success) { Complete-Game $g $true $null $mins } else { Complete-Game $g $false (Get-SteamReason $chunk.ToString()) $mins }
+                        $chunk.Clear() | Out-Null; $gameStart = Get-Date
+                        while ($ci -lt $queue.Count -and $queue[$ci].State -notin @('updating', 'queued')) { $ci++ }
+                        if ($ci -lt $queue.Count) { $queue[$ci].State = 'updating' }
+                        Send-Report @() $false
+                    }
                 }
                 $pending = $p.StandardOutput.ReadLineAsync()
             }
@@ -530,84 +638,28 @@ try {
         }
         if ($timedOut) { try { $p.Kill() } catch {} }
         $p.WaitForExit(30000) | Out-Null
-        $text = $sb.ToString() + $e.Result
-        if ($timedOut) { $text += "`nTIMEOUT after $minutes min" }
-        return $text
-    }
-    # Вошёл ли SteamCMD в аккаунт: после ручного входа логин сохраняется в steamcmd\config\config.vdf.
-    $vdf = Join-Path (Split-Path $steamcmd) 'config\config.vdf'
-    $known = ''
-    if (Test-Path $vdf) { $known = [IO.File]::ReadAllText($vdf) }
+        [IO.File]::AppendAllText((Join-Path $LogDir ('steamcmd-{0}.log' -f (Get-Date -Format 'yyyyMMdd'))), $sb.ToString() + $errTask.Result, $Utf8)
 
-    $events = @()
-    foreach ($g in $todo) {
-        $user = [string]$cfg.steamUser
-        if ($cfg.appUsers -and $cfg.appUsers.PSObject.Properties[$g.Id]) { $user = [string]$cfg.appUsers.($g.Id) }
-        $from = $g.Build
-        if (-not $user) {
-            $g.State = 'failed'; $g.Error = 'Не указан логин Steam в config.json'
-            Write-Log ("{0}: {1}" -f $g.Name, $g.Error) 'ERROR'
-            $events += @{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; message = $g.Error }
-            continue
-        }
-        if ($known -notmatch ('"' + [regex]::Escape($user) + '"')) {
-            # Без сохранённого входа SteamCMD спросил бы пароль — не запускаем, только показываем в C+CLub.
-            $g.State = 'failed'; $g.Error = "SteamCMD ещё не вошёл в аккаунт «$user». Один раз выполните вручную: steamcmd +login $user +quit"
-            Write-Log ("{0}: {1}" -f $g.Name, $g.Error) 'ERROR'
-            continue
-        }
-
-        # Эта игра обновляется сейчас, остальные ждут — C+CLub показывает очередь.
-        $g.State = 'updating'
-        Send-Report @() $false
-        $gameDir = Join-Path (Join-Path $g.Library 'steamapps\common') $g.InstallDir
-        Write-Log ("Обновляю {0} в {1}..." -f $g.Name, $gameDir)
-        $started = Get-Date
-        $args_ = @('+force_install_dir', $gameDir, '+login', $user, '+app_update', $g.Id)
-        if ($g.Latest -and $g.Latest -eq $g.Build) { $args_ += 'validate' }   # «Проверить» из админки: сверка файлов
-        $args_ += '+quit'
-        $out = Invoke-SteamCmd $args_ 360 $g
-        $mins = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
-        [IO.File]::AppendAllText((Join-Path $LogDir ('steamcmd-{0}.log' -f (Get-Date -Format 'yyyyMMdd'))), $out, $Utf8)
-
-        $err = $null
-        if ($out -match "Success! App '$($g.Id)' (fully installed|already up to date)") {
-            # SteamCMD пишет свой appmanifest в <папка игры>\steamapps. Переносим его в библиотеку,
-            # чтобы Steam на клиентах видел новую сборку и не пытался обновлять игру сам.
-            $cmdManifest = Join-Path $gameDir ("steamapps\appmanifest_{0}.acf" -f $g.Id)
-            if (Test-Path $cmdManifest) {
-                $t = [IO.File]::ReadAllText($cmdManifest)
-                $t = [regex]::Replace($t, '("installdir"\s+")[^"]*(")', { param($m) $m.Groups[1].Value + $g.InstallDir + $m.Groups[2].Value })
-                Copy-Item -LiteralPath $g.Manifest -Destination ($g.Manifest + '.bak') -Force
-                [IO.File]::WriteAllText($g.Manifest, $t, $Utf8)
-                $nb = Get-AcfValue $t 'buildid'
-                if ($nb) { $g.Build = $nb }
-            }
-            $g.State = 'ok'; $g.Error = $null
-            if ($g.Latest -and $g.Build -ne $g.Latest) { $g.State = 'outdated' }
-            Write-Log ("Готово: {0} — сборка {1}, {2} мин." -f $g.Name, $g.Build, $mins)
-            $events += @{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $true; from = $from; to = $g.Build; minutes = $mins }
-            continue
-        } elseif ($out -match 'No subscription') {
-            $err = "У аккаунта «$user» нет этой игры. Укажите нужный аккаунт в appUsers."
-        } elseif ($out -match 'TIMEOUT after') {
-            $err = 'SteamCMD не закончил за 6 часов и был остановлен. Проверьте журнал steamcmd-*.log.'
-        } elseif ($out -match 'Login Failure|Invalid Password|Two-factor|password:|Steam Guard|Cached credentials not found') {
-            $err = "SteamCMD не вошёл в аккаунт «$user». Войдите вручную ещё раз: steamcmd +login $user +quit"
-        } elseif ($out -match 'Not enough disk space|0x202') {
-            $err = 'Не хватает места на диске для обновления.'
+        # Игры, по которым SteamCMD не дал итога.
+        $left = @($queue | Where-Object { $_.State -in @('updating', 'queued') })
+        if ($loginError -eq 'rate') {
+            $until = (Get-Date).AddMinutes(30)
+            if (-not $DryRun) { [IO.File]::WriteAllText($pausePath, $until.ToString('o'), $Utf8) }
+            Write-Log ('Steam ограничил вход (Rate Limit Exceeded) — следующая попытка после ' + $until.ToString('HH:mm')) 'WARN'
+            foreach ($g in $left) { $g.State = 'outdated'; $g.Error = 'Steam временно ограничил вход. Повтор после ' + $until.ToString('HH:mm') + '.' }
+        } elseif ($loginError -eq 'login') {
+            Write-Log "SteamCMD не вошёл в аккаунт $user" 'ERROR'
+            foreach ($g in $left) { $g.State = 'failed'; $g.Error = "SteamCMD не вошёл в аккаунт «$user». Войдите вручную ещё раз: steamcmd +login $user +quit" }
         } else {
-            $tail = ($out -split "`r?`n" | Where-Object { $_ -match 'Error|ERROR|Failed|state is' } | Select-Object -Last 2) -join ' | '
-            $err = ('Обновление не завершилось. ' + $tail).Trim()
+            foreach ($g in $left) {
+                $msg = $(if ($timedOut) { 'SteamCMD не закончил за 12 часов и был остановлен.' } else { Get-SteamReason $chunk.ToString() })
+                Complete-Game $g $false $msg 0
+            }
         }
-        $g.State = 'failed'; $g.Error = $err
-        Write-Log ("{0}: {1}" -f $g.Name, $err) 'ERROR'
-        $events += @{ source = 'steam'; key = [string]$g.Id; app_id = [int]$g.Id; ok = $false; from = $from; to = $g.Latest; minutes = $mins; message = $err }
-        if ($err -like 'SteamCMD не вошёл*') {
-            foreach ($rest in $todo) { if ($rest.State -in @('updating', 'queued')) { $rest.State = 'outdated' } }
-            break
-        }
+        Save-NotOwned
+        Send-Report @() $false
     }
+    Save-NotOwned
     Send-Report $events $true
 } finally {
     $mutex.ReleaseMutex()

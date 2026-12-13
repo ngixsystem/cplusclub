@@ -55,7 +55,7 @@ class GameServerController extends Controller
             'games.*.name' => 'nullable|string|max:300',
             'games.*.build' => 'nullable|string|max:30',
             'games.*.latest' => 'nullable|string|max:30',
-            'games.*.state' => 'required|in:ok,outdated,queued,updating,failed,unknown',
+            'games.*.state' => 'required|in:ok,outdated,queued,updating,failed,unknown,not_owned',
             'games.*.error' => 'nullable|string|max:1000',
             'events' => 'nullable|array|max:200',
             'events.*.source' => 'nullable|in:steam,riot,lesta,wargaming',
@@ -108,7 +108,7 @@ class GameServerController extends Controller
                     ."\nЕсли игра на ПК не видит обновление, перезагрузите ПК."
                 : '⚠️ '.$name.' не обновилась на сервере '.$club.'.'.(! empty($e['message']) ? "\n".mb_substr($e['message'], 0, 400) : '');
             DB::table('outbox_events')->insertOrIgnore(['club_id' => $s->club_id, 'kind' => 'game_update',
-                'dedup_key' => 'game-update:'.$s->id.':'.$e['source'].':'.$e['key'].':'.($e['to'] ?? '-').':'.($e['ok'] ? 'ok' : 'fail:'.$now->format('YmdH')),
+                'dedup_key' => 'game-update:'.$s->id.':'.$e['source'].':'.$e['key'].':'.($e['to'] ?? '-').':'.($e['ok'] ? 'ok' : 'fail'),
                 'payload' => json_encode(['source' => $e['source'], 'key' => $e['key'], 'ok' => $e['ok'], 'from' => $e['from'] ?? null, 'to' => $e['to'] ?? null, 'message' => $msg],
                     JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                 'created_at' => $now]);
@@ -190,7 +190,7 @@ class GameServerController extends Controller
         $ids = ClubAccess::filter(Club::query(), $user, 'id')->pluck('id');
         $servers = GameServer::whereIn('club_id', $ids)->whereNull('revoked_at')->orderBy('club_id')->orderBy('id')->get();
         $games = DB::table('server_games')->whereIn('game_server_id', $servers->pluck('id'))
-            ->orderByRaw("case state when 'failed' then 0 when 'updating' then 1 when 'queued' then 2 when 'outdated' then 3 when 'unknown' then 4 else 5 end")->orderBy('name')->get()->groupBy('game_server_id');
+            ->orderByRaw("case state when 'updating' then 0 when 'queued' then 1 when 'failed' then 2 when 'outdated' then 3 when 'unknown' then 4 when 'ok' then 5 else 6 end")->orderBy('name')->get()->groupBy('game_server_id');
         return $servers->map(fn (GameServer $s) => [
             'id' => $s->id, 'club_id' => $s->club_id, 'name' => $s->name, 'hostname' => $s->hostname, 'launchers' => $s->launchers ?? [],
             'last_seen_at' => $s->last_seen_at?->toIso8601String(), 'online' => $s->last_seen_at && $s->last_seen_at->gt(now()->subMinutes(15)),
