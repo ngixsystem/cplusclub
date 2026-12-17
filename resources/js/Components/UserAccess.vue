@@ -6,7 +6,7 @@ const page=usePage<{auth:{user:{id:number}}}>();
 const editing=ref(false),confirming=ref(false);
 const form=useForm({name:p.user.name,email:p.user.email,role:p.user.role,password:'',active:p.user.active,club_ids:p.user.clubs.map(c=>c.id)});
 const removal=useForm({account:''});
-const roles:Record<string,string>={owner:'Администратор платформы',lead:'Технический руководитель',specialist:'Выездной специалист',representative:'Представитель клуба'};
+const roles:Record<string,string>={owner:'Администратор платформы',lead:'Технический руководитель',specialist:'Выездной специалист',representative:'Представитель клуба',sales:'Менеджер по продажам'};
 function edit(){form.name=p.user.name;form.email=p.user.email;form.role=p.user.role;form.active=p.user.active;form.club_ids=p.user.clubs.map(c=>c.id);form.password='';form.clearErrors();editing.value=true;confirming.value=false;}
 function save(){form.post('/users/'+p.user.id,{preserveScroll:true,onSuccess:()=>{form.reset('password');editing.value=false;}});}
 </script>

@@ -35,7 +35,7 @@ class AdminController extends Controller
             'name' => 'required|string|max:100',
             'email' => ['required','email','max:255',Rule::unique('users')->ignore($user?->id)],
             'password' => ($user ? 'nullable' : 'required').'|string|min:6|max:200',
-            'role' => ['required',Rule::in(['owner','lead','specialist','representative'])],
+            'role' => ['required',Rule::in(['owner','lead','specialist','representative','sales'])],
             'club_ids' => 'present|array|max:1000',
             'club_ids.*' => 'integer|distinct|exists:clubs,id',
             ...($user ? ['active' => 'required|boolean'] : []),

@@ -18,7 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // (rate limits and audit logs used to see the proxy's address for everyone).
         $middleware->trustProxies(at: ['127.0.0.1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']);
         $middleware->append(\App\Http\Middleware\RequestMetrics::class);
-        $middleware->web(append: [\App\Http\Middleware\HandleInertiaRequests::class,\App\Http\Middleware\AuditAction::class]);
+        $middleware->web(append: [\App\Http\Middleware\HandleInertiaRequests::class,\App\Http\Middleware\AuditAction::class,\App\Http\Middleware\SalesOnly::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['icafe_token', 'bot_token']);

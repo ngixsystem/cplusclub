@@ -4,6 +4,7 @@ import { Link, router, usePage } from '@inertiajs/vue3';
 import {
     Activity, Bell, BookOpen, GraduationCap, Building2, CalendarCheck, ChartColumn, Inbox, KeyRound, LayoutDashboard, LogOut,
     Map as MapIcon, MessageCircle, Monitor, PanelLeft, Plug, RefreshCw, ScreenShare, Search, Settings, Ticket, TriangleAlert, Users, X,
+    Calculator, FileText, Tags,
 } from 'lucide-vue-next';
 import ThemeToggle from '../Components/ThemeToggle.vue';
 import BrandLogo from '../Components/BrandLogo.vue';
@@ -18,6 +19,12 @@ const roles: Record<string, string> = { owner: 'Владелец', lead: 'Тех
 
 const groups = computed<{ title: string; items: NavItem[] }[]>(() => {
     const admin = ['owner', 'lead'].includes(role.value);
+    const sales = { title: 'Продажи', items: [
+        { href: '/sales', title: 'Калькулятор услуг', icon: Calculator },
+        { href: '/sales/quotes', title: 'Коммерческие предложения', icon: FileText },
+        ...(role.value === 'owner' ? [{ href: '/sales/prices', title: 'Прайс и условия', icon: Tags }] : []),
+    ] };
+    if (role.value === 'sales') return [sales];
     return [
         { title: 'Работа', items: [
             { href: '/', title: 'Обзор', icon: LayoutDashboard },
@@ -36,6 +43,7 @@ const groups = computed<{ title: string; items: NavItem[] }[]>(() => {
             { href: '/knowledge', title: 'База знаний', icon: BookOpen },
             { href: '/training', title: 'Обучение', icon: GraduationCap },
         ] },
+        ...(admin ? [sales] : []),
         ...(admin ? [{ title: 'Администрирование', items: [
             { href: '/connection-requests', title: 'Запросы на подключение', icon: Inbox },
             ...(role.value === 'owner' ? [{ href: '/users', title: 'Пользователи и доступ', icon: Users }, { href: '/api-access', title: 'API для внешних систем', icon: KeyRound }] : []),
@@ -45,7 +53,7 @@ const groups = computed<{ title: string; items: NavItem[] }[]>(() => {
 });
 const allLinks = computed<NavItem[]>(() => [...groups.value.flatMap(g => g.items), { href: '/profile', title: 'Настройки профиля', icon: Settings }]);
 const path = computed(() => page.url.split('?')[0]);
-const active = (href: string) => href === '/' ? path.value === '/' : path.value === href || path.value.startsWith(href + '/');
+const active = (href: string) => href === '/' || href === '/sales' ? path.value === href : path.value === href || path.value.startsWith(href + '/');
 
 /* Sidebar: collapsible on desktop (remembered), drawer on mobile. */
 const collapsed = ref(false), menuOpen = ref(false), mobile = ref(false);

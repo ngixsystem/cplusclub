@@ -1,0 +1,404 @@
+<script setup lang="ts">
+import { Head, Link, router } from '@inertiajs/vue3';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { Check, ChevronDown, FileText, Minus, Plus, Search, Sparkles, X } from 'lucide-vue-next';
+import Shell from '../../Layouts/Shell.vue';
+
+type Item = { code: string; category: string; name: string; unit: string; price_usd: number | null; price_uzs: number | null; from: boolean;
+  volume: { min: number; pct?: number; uzs?: number }[] | null; free_with_tariff: boolean; per_pc: boolean; note: string | null };
+type Tariff = { code: string; name: string; base_usd: number; per_pc_usd: number; features: string[] };
+type Line = { code: string; category: string; name: string; unit: string; qty: number; currency: 'usd' | 'uzs'; unit_price: number; list_usd: number; sum_usd: number; sum_uzs: number;
+  sub_off: number; free: string | null; notes: string[]; from: boolean };
+type Result = { rate: number; pcs: number; tariff: (Tariff & { features: string[] }) | null; discount: number; discount_scope: string; subscriber_pct: number; lines: Line[];
+  totals: { monthly_list: number; monthly_off: number; monthly: number; monthly_uzs: number; once_list: number; once_benefits: number; once_seller_off: number; once: number; once_uzs: number; first: number; first_uzs: number; saved: number; has_from: boolean } };
+const props = defineProps<{ categories: Record<string, string>; catalog: Item[]; tariffs: Tariff[]; rate: { rate: number; date: string; source: string };
+  maxDiscount: number; subscriberPct: number; edit: (Record<string, any> & { id: number; number: string }) | null }>();
+
+/* ---------- state ---------- */
+const e = props.edit;
+const client = reactive({ client_name: e?.client_name ?? '', contact_name: e?.contact_name ?? '', phone: e?.phone ?? '', comment: e?.comment ?? '' });
+const pcs = ref<number>(e?.pcs ?? 30);
+const city = ref<'tashkent' | 'region'>(e?.city ?? 'tashkent');
+const tariff = ref<string | null>(e ? (e.tariff ?? null) : 'service');
+const qty = reactive<Record<string, number>>(Object.fromEntries((e?.lines ?? []).map((l: { code: string; qty: number }) => [l.code, Number(l.qty)])));
+const discount = ref<number>(Number(e?.discount ?? 0));
+const scope = ref<'once' | 'all'>(e?.discount_scope ?? 'once');
+const showComment = ref(!!client.comment);
+
+/* ---------- formatting ---------- */
+const usd = (v: number) => '$' + v.toLocaleString('ru-RU', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const uzs = (v: number) => Math.round(v).toLocaleString('ru-RU') + ' сум';
+const toUzs = (v: number) => Math.round(v * props.rate.rate / 1000) * 1000;
+const priceOf = (i: Item) => i.price_usd !== null ? usd(i.price_usd) : uzs(i.price_uzs ?? 0);
+const rateDate = new Date(props.rate.date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+
+/* ---------- tariffs (local, instant) ---------- */
+const monthlyOf = (t: Tariff) => t.base_usd + Math.max(0, pcs.value || 0) * t.per_pc_usd;
+const recommended = computed(() => (pcs.value || 0) >= 60 ? 'priority' : 'service');
+
+/* ---------- catalog ---------- */
+const cat = ref<string>('all');
+const query = ref('');
+const selectedCount = computed(() => Object.values(qty).filter(v => v > 0).length);
+const countIn = (c: string) => props.catalog.filter(i => i.category === c && (qty[i.code] ?? 0) > 0).length;
+const visible = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  return props.catalog.filter(i => (cat.value === 'all' || (cat.value === 'picked' ? (qty[i.code] ?? 0) > 0 : i.category === cat.value))
+    && (!q || i.name.toLowerCase().includes(q) || (i.note ?? '').toLowerCase().includes(q)));
+});
+const grouped = computed(() => {
+  const out: { key: string; title: string; items: Item[] }[] = [];
+  for (const [k, title] of Object.entries(props.categories)) {
+    const items = visible.value.filter(i => i.category === k);
+    if (items.length) out.push({ key: k, title, items });
+  }
+  return out;
+});
+function setQty(code: string, v: number) {
+  const n = Math.max(0, Math.min(100000, Math.round((Number.isFinite(v) ? v : 0) * 100) / 100));
+  if (n > 0) qty[code] = n; else delete qty[code];
+}
+const add = (i: Item) => setQty(i.code, i.per_pc && pcs.value > 0 ? pcs.value : 1);
+const step = (i: Item, d: number) => setQty(i.code, (qty[i.code] ?? 0) + d);
+const volumeHint = (i: Item) => (i.volume ?? []).map(v => v.pct ? `от ${v.min} шт −${v.pct}%` : `от ${v.min} шт — ${uzs(v.uzs ?? 0)}`).join(' · ');
+
+/* ---------- live pricing from the server (single source of truth) ---------- */
+const result = ref<Result | null>(null);
+const loading = ref(false);
+const failed = ref(false);
+let seq = 0, timer: number | undefined;
+const payload = () => ({ pcs: Math.max(0, Math.round(pcs.value || 0)), city: city.value, tariff: tariff.value,
+  lines: Object.entries(qty).filter(([, v]) => v > 0).map(([code, v]) => ({ code, qty: v })),
+  discount: Math.min(props.maxDiscount, Math.max(0, discount.value || 0)), discount_scope: scope.value });
+const xsrf = () => decodeURIComponent((document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] ?? '');
+async function recalc() {
+  const my = ++seq; loading.value = true;
+  try {
+    const r = await fetch('/sales/preview', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-XSRF-TOKEN': xsrf() }, body: JSON.stringify(payload()) });
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    if (my === seq) { result.value = d; failed.value = false; }
+  } catch { if (my === seq) failed.value = true; } finally { if (my === seq) loading.value = false; }
+}
+watch([pcs, city, tariff, discount, scope, () => ({ ...qty })], () => { clearTimeout(timer); timer = window.setTimeout(recalc, 140); }, { deep: true });
+onMounted(recalc);
+
+const t = computed(() => result.value?.totals);
+const freeLines = computed(() => (result.value?.lines ?? []).filter(l => l.free));
+
+/* ---------- save ---------- */
+const saving = ref(false);
+const errors = ref<Record<string, string>>({});
+const nameInput = ref<HTMLInputElement | null>(null);
+const sheet = ref(false);
+function save() {
+  errors.value = {};
+  if (!client.client_name.trim()) { errors.value.client_name = 'Укажите название клуба или клиента.'; sheet.value = false; nameInput.value?.focus(); nameInput.value?.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+  if (!tariff.value && !selectedCount.value) { errors.value.form = 'Выберите тариф или добавьте хотя бы одну услугу.'; return; }
+  router.post('/sales/quotes', { ...payload(), ...client, comment: showComment.value ? client.comment : null, quote_id: e?.id ?? null }, {
+    onStart: () => { saving.value = true; }, onFinish: () => { saving.value = false; },
+    onError: (err) => { errors.value = err as Record<string, string>; },
+  });
+}
+function reset() {
+  if (!confirm('Очистить калькулятор?')) return;
+  Object.keys(qty).forEach(k => delete qty[k]); discount.value = 0; scope.value = 'once'; tariff.value = 'service';
+  Object.assign(client, { client_name: '', contact_name: '', phone: '', comment: '' }); pcs.value = 30; city.value = 'tashkent';
+}
+</script>
+
+<template>
+  <Head :title="e ? 'Изменить ' + e.number : 'Калькулятор услуг'" />
+  <Shell>
+    <header class="head">
+      <div>
+        <h1>{{ e ? 'Изменить ' + e.number : 'Калькулятор услуг' }}</h1>
+        <p>Соберите предложение для клуба: тариф, работы и скидки считаются сразу по прайсу C+CLUB.</p>
+      </div>
+      <div class="head-side">
+        <span class="rate" :title="rate.source === 'cbu' ? 'Курс Центрального банка Узбекистана' : 'Последний известный курс'"><i></i>1 $ = {{ rate.rate.toLocaleString('ru-RU') }} сум · ЦБ на {{ rateDate }}</span>
+        <Link href="/sales/quotes" class="button ghost small"><FileText aria-hidden="true" />Мои КП</Link>
+      </div>
+    </header>
+
+    <div class="calc">
+      <div class="steps">
+        <!-- 1. Client -->
+        <section class="card">
+          <h2><span class="num">1</span>Клуб</h2>
+          <div class="grid">
+            <label class="wide">Название клуба или клиента<input ref="nameInput" v-model="client.client_name" maxlength="160" placeholder="Например, SPOT Gaming" :aria-invalid="!!errors.client_name" /><small v-if="errors.client_name" class="err">{{ errors.client_name }}</small></label>
+            <label>Контактное лицо<input v-model="client.contact_name" maxlength="120" placeholder="Имя" /></label>
+            <label>Телефон<input v-model="client.phone" maxlength="40" inputmode="tel" placeholder="+998 __ ___ __ __" /></label>
+          </div>
+          <div class="row2">
+            <div class="field">
+              <span class="lbl">Сколько ПК в клубе</span>
+              <div class="pcs">
+                <button type="button" class="round" aria-label="Меньше" @click="pcs = Math.max(0, (pcs || 0) - 5)"><Minus aria-hidden="true" /></button>
+                <input v-model.number="pcs" type="number" min="0" max="5000" inputmode="numeric" aria-label="Количество ПК" />
+                <button type="button" class="round" aria-label="Больше" @click="pcs = (pcs || 0) + 5"><Plus aria-hidden="true" /></button>
+                <div class="chips"><button v-for="n in [30, 50, 70, 100]" :key="n" type="button" :class="{ on: pcs === n }" @click="pcs = n">{{ n }}</button></div>
+              </div>
+            </div>
+            <div class="field">
+              <span class="lbl">Где клуб</span>
+              <div class="seg"><button type="button" :class="{ on: city === 'tashkent' }" @click="city = 'tashkent'">Ташкент</button><button type="button" :class="{ on: city === 'region' }" @click="city = 'region'">Ташкентская обл.</button></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Tariff -->
+        <section class="card">
+          <h2><span class="num">2</span>Абонентское обслуживание</h2>
+          <div class="tariffs">
+            <button v-for="tr in tariffs" :key="tr.code" type="button" class="tariff" :class="{ on: tariff === tr.code }" :aria-pressed="tariff === tr.code" @click="tariff = tr.code">
+              <span v-if="recommended === tr.code" class="reco"><Sparkles aria-hidden="true" />Подходит для {{ pcs }} ПК</span>
+              <span class="t-name">{{ tr.name }}<i class="radio"><Check v-if="tariff === tr.code" aria-hidden="true" /></i></span>
+              <span class="t-price">{{ usd(monthlyOf(tr)) }}<small>/мес</small></span>
+              <span class="t-uzs">≈ {{ uzs(toUzs(monthlyOf(tr))) }}</span>
+              <span class="t-formula">{{ usd(tr.base_usd) }} за клуб + {{ usd(tr.per_pc_usd) }} × {{ pcs || 0 }} ПК</span>
+              <ul><li v-for="f in tr.features" :key="f"><Check aria-hidden="true" />{{ f }}</li></ul>
+            </button>
+            <button type="button" class="tariff none" :class="{ on: tariff === null }" :aria-pressed="tariff === null" @click="tariff = null">
+              <span class="t-name">Без абонентки<i class="radio"><Check v-if="tariff === null" aria-hidden="true" /></i></span>
+              <span class="t-price">$0<small>/мес</small></span>
+              <span class="t-formula">Только разовые работы по прайсу, без скидки {{ subscriberPct }}% и без бесплатных обновлений.</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 3. Services -->
+        <section class="card">
+          <h2><span class="num">3</span>Разовые работы<span v-if="selectedCount" class="pill">{{ selectedCount }}</span></h2>
+          <div class="filters">
+            <label class="search"><Search aria-hidden="true" /><input v-model="query" type="search" placeholder="Найти услугу: точка сети, MikroTik, чистка…" aria-label="Найти услугу" /><button v-if="query" type="button" aria-label="Очистить" @click="query = ''"><X aria-hidden="true" /></button></label>
+            <div class="cats" role="tablist">
+              <button type="button" :class="{ on: cat === 'all' }" @click="cat = 'all'">Все</button>
+              <button v-if="selectedCount" type="button" :class="{ on: cat === 'picked' }" @click="cat = 'picked'">Выбрано <b>{{ selectedCount }}</b></button>
+              <button v-for="(title, k) in categories" :key="k" type="button" :class="{ on: cat === k }" @click="cat = String(k)">{{ title }}<b v-if="countIn(String(k))">{{ countIn(String(k)) }}</b></button>
+            </div>
+          </div>
+          <p v-if="!grouped.length" class="empty">Ничего не найдено. Попробуйте другое слово.</p>
+          <div v-for="g in grouped" :key="g.key" class="grp">
+            <h3 v-if="cat === 'all' || cat === 'picked' || query">{{ g.title }}</h3>
+            <ul>
+              <li v-for="i in g.items" :key="i.code" class="svc" :class="{ picked: (qty[i.code] ?? 0) > 0 }">
+                <div class="svc-main">
+                  <b>{{ i.name }}</b>
+                  <small v-if="i.note">{{ i.note }}</small>
+                  <span class="tags">
+                    <span v-if="i.free_with_tariff" class="tag ok">на тарифе бесплатно</span>
+                    <span v-if="volumeHint(i)" class="tag">{{ volumeHint(i) }}</span>
+                  </span>
+                </div>
+                <div class="svc-price"><b>{{ i.from ? 'от ' : '' }}{{ priceOf(i) }}</b><small>за {{ i.unit }}</small></div>
+                <div class="svc-qty">
+                  <button v-if="!(qty[i.code] > 0)" type="button" class="add" @click="add(i)"><Plus aria-hidden="true" />Добавить</button>
+                  <template v-else>
+                    <div class="stepper">
+                      <button type="button" aria-label="Меньше" @click="step(i, -1)"><Minus aria-hidden="true" /></button>
+                      <input :value="qty[i.code]" type="number" min="0" step="1" inputmode="decimal" :aria-label="'Количество: ' + i.name" @change="setQty(i.code, Number(($event.target as HTMLInputElement).value))" />
+                      <button type="button" aria-label="Больше" @click="step(i, 1)"><Plus aria-hidden="true" /></button>
+                    </div>
+                    <button v-if="i.per_pc && pcs > 0 && qty[i.code] !== pcs" type="button" class="all-pc" @click="setQty(i.code, pcs)">на все {{ pcs }} ПК</button>
+                  </template>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      <!-- Summary -->
+      <aside class="summary" :class="{ open: sheet }" aria-label="Итог">
+        <div class="sum-card">
+          <div class="sum-head"><h2>Итог</h2><span v-if="loading" class="dot" aria-label="Считаем"></span><button type="button" class="close-sheet" aria-label="Свернуть" @click="sheet = false"><ChevronDown aria-hidden="true" /></button></div>
+          <p v-if="failed" class="err">Не удалось пересчитать. Проверьте связь — расчёт повторится при следующем изменении.</p>
+
+          <template v-if="result && t">
+            <div v-if="result.tariff" class="block">
+              <div class="b-title">Каждый месяц</div>
+              <div class="sline"><span>Тариф «{{ result.tariff.name }}», {{ result.pcs }} ПК</span><b>{{ usd(t.monthly_list) }}</b></div>
+              <div v-if="t.monthly_off" class="sline off"><span>Скидка {{ result.discount }}%</span><b>−{{ usd(t.monthly_off) }}</b></div>
+            </div>
+
+            <div v-if="result.lines.length" class="block">
+              <div class="b-title">Разовые работы</div>
+              <div v-for="l in result.lines" :key="l.code" class="sline item">
+                <span>{{ l.name }}<small>{{ l.qty.toLocaleString('ru-RU') }} {{ l.unit }}<template v-if="l.free"> · {{ l.free }}</template><template v-for="n in l.notes" :key="n"> · {{ n }}</template></small></span>
+                <b v-if="l.free" class="free">бесплатно</b>
+                <b v-else><s v-if="l.sub_off">{{ usd(l.list_usd) }}</s>{{ l.from ? 'от ' : '' }}{{ usd(l.sum_usd) }}</b>
+              </div>
+              <div v-if="result.subscriber_pct && t.once_benefits" class="sline off"><span>Скидка {{ result.subscriber_pct }}% абонентам и бесплатные позиции</span><b>−{{ usd(t.once_benefits) }}</b></div>
+              <div v-else-if="t.once_benefits" class="sline off"><span>Бесплатные позиции</span><b>−{{ usd(t.once_benefits) }}</b></div>
+              <div v-if="t.once_seller_off" class="sline off"><span>Скидка {{ result.discount }}%</span><b>−{{ usd(t.once_seller_off) }}</b></div>
+            </div>
+            <p v-if="!result.tariff && !result.lines.length" class="hint">Выберите тариф или добавьте услуги — итог появится здесь.</p>
+
+            <div class="discount">
+              <div class="d-top"><span>Скидка клиенту</span><span class="d-val"><input v-model.number="discount" type="number" min="0" :max="maxDiscount" step="1" aria-label="Скидка, %" />%</span></div>
+              <input v-model.number="discount" class="range" type="range" min="0" :max="maxDiscount" step="1" aria-label="Скидка" :style="{ '--p': (discount / maxDiscount * 100) + '%' }" />
+              <div class="seg small"><button type="button" :class="{ on: scope === 'once' }" @click="scope = 'once'">на разовые работы</button><button type="button" :class="{ on: scope === 'all' }" :disabled="!tariff" @click="scope = 'all'">и на абонентку</button></div>
+            </div>
+
+            <div class="totals">
+              <div v-if="result.tariff" class="tot"><span>Каждый месяц</span><b>{{ usd(t.monthly) }}</b><small>≈ {{ uzs(t.monthly_uzs) }}</small></div>
+              <div v-if="result.lines.length" class="tot"><span>Разово{{ t.has_from ? ', от' : '' }}</span><b>{{ usd(t.once) }}</b><small>≈ {{ uzs(t.once_uzs) }}</small></div>
+              <div class="tot first"><span>Первый платёж</span><b>{{ usd(t.first) }}</b><small>≈ {{ uzs(t.first_uzs) }}</small></div>
+            </div>
+            <p v-if="t.saved > 0" class="saved"><Sparkles aria-hidden="true" />Выгода клиента {{ usd(t.saved) }}<template v-if="freeLines.length"> · бесплатно: {{ freeLines.length }}</template></p>
+          </template>
+
+          <button v-if="!showComment" type="button" class="link" @click="showComment = true">+ Комментарий в КП</button>
+          <label v-else class="comment">Комментарий в КП<textarea v-model="client.comment" rows="3" maxlength="1000" placeholder="Например: работы в ночь с понедельника на вторник"></textarea></label>
+
+          <p v-if="errors.form" class="err">{{ errors.form }}</p>
+          <p v-for="(m, k) in errors" v-show="!['form', 'client_name'].includes(String(k))" :key="k" class="err">{{ m }}</p>
+          <button type="button" class="save" :disabled="saving" @click="save"><FileText aria-hidden="true" />{{ saving ? 'Сохраняем…' : e ? 'Сохранить изменения' : 'Сформировать КП' }}</button>
+          <button type="button" class="link muted" @click="reset">Очистить</button>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Mobile bar -->
+    <div class="mbar" :class="{ hidden: sheet }">
+      <div><small>Первый платёж</small><b>{{ t ? usd(t.first) : '—' }}</b></div>
+      <button type="button" class="button ghost" @click="sheet = true">Итог</button>
+      <button type="button" class="save small" :disabled="saving" @click="save">КП</button>
+    </div>
+    <div v-if="sheet" class="scrim" @click="sheet = false"></div>
+  </Shell>
+</template>
+
+<style scoped>
+.head { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:18px }
+.head h1 { margin:0 0 4px } .head p { margin:0; color:var(--muted) }
+.head-side { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
+.head-side .button { display:inline-flex; align-items:center; gap:6px } .head-side svg { width:16px; height:16px }
+.rate { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); border:1px solid var(--border); border-radius:20px; padding:6px 12px; background:var(--surface) }
+.rate i { width:7px; height:7px; border-radius:50%; background:#86ae00; box-shadow:0 0 0 3px rgba(194,246,3,.25) }
+
+.calc { display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:20px; align-items:start }
+.steps { display:flex; flex-direction:column; gap:16px; min-width:0 }
+.card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-card); padding:20px }
+.card h2 { display:flex; align-items:center; gap:10px; margin:0 0 16px; font-size:17px }
+.num { width:26px; height:26px; border-radius:50%; background:#09090b; color:#c2f603; display:grid; place-items:center; font-size:13px; font-weight:700 }
+.pill { margin-left:4px; min-width:22px; height:22px; padding:0 7px; border-radius:11px; background:#c2f603; color:#09090b; font-size:12px; display:inline-grid; place-items:center }
+
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:12px }
+.grid label, .comment { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--muted); font-weight:500 }
+.grid .wide { grid-column:1 / -1 }
+.grid input, .comment textarea { font:inherit; font-size:15px; color:var(--text); background:var(--field); border:1px solid var(--border); border-radius:var(--radius-control); padding:10px 12px }
+.grid input:focus, .comment textarea:focus { outline:none; border-color:var(--border-strong); box-shadow:0 0 0 3px var(--ring) }
+.row2 { display:flex; gap:24px; flex-wrap:wrap; margin-top:16px }
+.field { display:flex; flex-direction:column; gap:8px } .lbl { font-size:13px; color:var(--muted); font-weight:500 }
+.pcs { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.pcs input { width:84px; text-align:center; font:inherit; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; border:1px solid var(--border); border-radius:var(--radius-control); padding:6px; background:var(--field); color:var(--text) }
+.round { width:38px; height:38px; border-radius:50%; border:1px solid var(--border); background:var(--surface); display:grid; place-items:center; cursor:pointer; color:var(--text) }
+.round svg { width:16px; height:16px } .round:hover { background:var(--hover) }
+.chips { display:flex; gap:6px; margin-left:6px }
+.chips button, .cats button { border:1px solid var(--border); background:var(--surface); border-radius:20px; padding:6px 12px; font:inherit; font-size:13px; color:var(--muted); cursor:pointer; white-space:nowrap }
+.chips button.on, .cats button.on { background:#09090b; color:#fafafa; border-color:#09090b }
+.seg { display:inline-flex; border:1px solid var(--border); border-radius:12px; padding:3px; background:var(--surface-2, var(--hover)) }
+.seg button { border:0; background:none; padding:8px 14px; border-radius:9px; font:inherit; font-size:14px; font-weight:500; color:var(--muted); cursor:pointer }
+.seg button.on { background:var(--surface); color:var(--text); box-shadow:0 1px 3px rgba(0,0,0,.12) }
+.seg button:disabled { opacity:.45; cursor:not-allowed }
+.seg.small button { padding:6px 10px; font-size:12.5px }
+
+.tariffs { display:grid; grid-template-columns:1fr 1fr 0.8fr; gap:12px }
+.tariff { position:relative; text-align:left; display:flex; flex-direction:column; gap:4px; border:1.5px solid var(--border); border-radius:14px; padding:16px; background:var(--surface); cursor:pointer; font:inherit; color:var(--text); transition:border-color .15s, box-shadow .15s, transform .15s }
+.tariff:hover { border-color:var(--border-strong); transform:translateY(-1px) }
+.tariff.on { border-color:#9bc400; box-shadow:0 0 0 4px rgba(194,246,3,.22) }
+.reco { position:absolute; top:-11px; left:14px; display:inline-flex; align-items:center; gap:4px; background:#c2f603; color:#09090b; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:20px }
+.reco svg { width:12px; height:12px }
+.t-name { display:flex; justify-content:space-between; align-items:center; font-weight:700; font-size:15px }
+.radio { width:20px; height:20px; border-radius:50%; border:1.5px solid var(--border-strong); display:grid; place-items:center }
+.tariff.on .radio { background:#c2f603; border-color:#9bc400; color:#09090b } .radio svg { width:13px; height:13px }
+.t-price { font-size:30px; font-weight:800; letter-spacing:-.03em; font-variant-numeric:tabular-nums; margin-top:6px }
+.t-price small { font-size:14px; font-weight:500; color:var(--muted); margin-left:2px }
+.t-uzs { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums }
+.t-formula { font-size:12.5px; color:var(--muted); margin-top:2px }
+.tariff ul { list-style:none; margin:10px 0 0; padding:10px 0 0; border-top:1px dashed var(--border); display:flex; flex-direction:column; gap:5px }
+.tariff li { display:flex; gap:7px; font-size:12.5px; line-height:1.35 } .tariff li svg { width:14px; height:14px; flex:none; color:#86ae00; margin-top:1px }
+.tariff.none { justify-content:flex-start }
+
+.filters { display:flex; flex-direction:column; gap:10px; margin-bottom:6px; padding:2px 0 8px }
+.search { display:flex; align-items:center; gap:8px; border:1px solid var(--border); border-radius:12px; padding:0 12px; background:var(--field); height:44px }
+.search svg { width:17px; height:17px; color:var(--muted); flex:none }
+.search input { flex:1; border:0; background:none; outline:none; font:inherit; font-size:15px; color:var(--text); min-width:0; padding:0; box-shadow:none; height:100% }
+.search button { border:0; background:none; color:var(--muted); cursor:pointer; display:grid; place-items:center; padding:4px }
+.cats { display:flex; gap:6px; overflow-x:auto; padding-bottom:2px; scrollbar-width:thin }
+.cats b { margin-left:5px; background:#c2f603; color:#09090b; border-radius:9px; padding:0 6px; font-size:11.5px }
+.grp h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:16px 0 6px }
+.grp ul { list-style:none; margin:0; padding:0; border:1px solid var(--border); border-radius:12px; overflow:hidden }
+.svc { display:grid; grid-template-columns:minmax(0,1fr) 120px 190px; gap:12px; align-items:center; padding:11px 14px; border-top:1px solid var(--border); transition:background .15s }
+.svc:first-child { border-top:0 }
+.svc.picked { background:linear-gradient(90deg, rgba(194,246,3,.12), transparent 60%); box-shadow:inset 3px 0 0 #9bc400 }
+.svc-main { display:flex; flex-direction:column; gap:2px; min-width:0 } .svc-main b { font-weight:600; font-size:14.5px }
+.svc-main small { color:var(--muted); font-size:12.5px; line-height:1.35 }
+.tags { display:flex; gap:5px; flex-wrap:wrap; margin-top:3px } .tag { font-size:11px; padding:2px 7px; border-radius:6px; background:var(--hover); color:var(--muted) } .tag.ok { background:var(--success-bg); color:var(--success) }
+.svc-price { text-align:right; display:flex; flex-direction:column } .svc-price b { font-variant-numeric:tabular-nums; font-size:14.5px } .svc-price small { color:var(--subtle); font-size:12px }
+.svc-qty { display:flex; justify-content:flex-end; align-items:center; gap:8px; flex-wrap:wrap }
+.add { display:inline-flex; align-items:center; gap:5px; border:1px solid var(--border); background:var(--surface); border-radius:10px; padding:7px 12px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer; color:var(--text) }
+.add:hover { border-color:#9bc400; background:rgba(194,246,3,.1) } .add svg { width:15px; height:15px }
+.stepper { display:inline-flex; align-items:center; border:1px solid #9bc400; border-radius:10px; overflow:hidden; background:var(--surface) }
+.stepper button { width:32px; height:34px; border:0; background:none; display:grid; place-items:center; cursor:pointer; color:var(--text) } .stepper button:hover { background:var(--hover) }
+.stepper svg { width:14px; height:14px }
+.stepper input { width:52px; text-align:center; border:0; background:none; font:inherit; font-weight:700; font-variant-numeric:tabular-nums; color:var(--text); padding:0; height:34px; box-shadow:none; -moz-appearance:textfield }
+.stepper input::-webkit-inner-spin-button { -webkit-appearance:none }
+.all-pc { border:0; background:none; color:var(--accent-text); font:inherit; font-size:12px; cursor:pointer; padding:0; text-decoration:underline; text-underline-offset:2px }
+.empty { color:var(--muted); padding:20px 0; text-align:center }
+
+.summary { position:sticky; top:84px }
+.sum-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-card); padding:18px; display:flex; flex-direction:column; gap:12px; max-height:calc(100dvh - 100px); overflow-y:auto; box-shadow:0 10px 30px rgba(9,9,11,.06) }
+.sum-head { display:flex; align-items:center; gap:8px } .sum-head h2 { margin:0; font-size:17px; flex:1 }
+.dot { width:8px; height:8px; border-radius:50%; background:#9bc400; animation:pulse 1s infinite } @keyframes pulse { 50% { opacity:.3 } }
+.close-sheet { display:none }
+.block { display:flex; flex-direction:column; gap:6px; padding-bottom:10px; border-bottom:1px dashed var(--border) }
+.b-title { font-size:11.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600 }
+.sline { display:flex; justify-content:space-between; gap:12px; font-size:13.5px } .sline > span { min-width:0 } .sline b { white-space:nowrap; font-variant-numeric:tabular-nums }
+.sline small { display:block; color:var(--subtle); font-size:11.5px } .sline s { color:var(--subtle); font-weight:400; margin-right:5px }
+.sline.off { color:var(--success) } .free { color:var(--success) }
+.hint { color:var(--muted); font-size:13.5px; margin:0 }
+.discount { display:flex; flex-direction:column; gap:8px; padding:12px; border-radius:12px; background:var(--hover) }
+.d-top { display:flex; justify-content:space-between; align-items:center; font-size:13.5px; font-weight:600 }
+.d-val { display:inline-flex; align-items:center; gap:2px; font-weight:700 }
+.d-val input { width:48px; text-align:right; font:inherit; font-weight:700; border:1px solid var(--border); border-radius:8px; padding:3px 6px; background:var(--surface); color:var(--text) }
+.discount .range { -webkit-appearance:none; appearance:none; width:100%; height:6px !important; min-height:0 !important; padding:0 !important; margin:6px 0; border:0 !important; border-radius:3px; box-shadow:none !important; background:linear-gradient(90deg,#9bc400 var(--p),var(--border-strong) var(--p)) !important; outline:none; cursor:pointer }
+.discount .range::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:20px; height:20px; border-radius:50%; background:#09090b; border:3px solid #c2f603; box-shadow:0 1px 4px rgba(0,0,0,.3) }
+.discount .range::-moz-range-thumb { width:16px; height:16px; border-radius:50%; background:#09090b; border:3px solid #c2f603 }
+.discount .range:focus-visible { box-shadow:0 0 0 3px var(--ring) !important }
+.totals { display:flex; flex-direction:column; gap:8px }
+.tot { display:grid; grid-template-columns:1fr auto; align-items:baseline; padding:10px 12px; border-radius:12px; background:var(--hover) }
+.tot span { font-size:13px; color:var(--muted) } .tot b { font-size:20px; font-variant-numeric:tabular-nums; letter-spacing:-.02em } .tot small { grid-column:1 / -1; text-align:right; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
+.tot.first { background:#09090b; color:#fafafa } .tot.first span, .tot.first small { color:#a1a1aa } .tot.first b { color:#c2f603; font-size:26px }
+.saved { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; color:var(--success) } .saved svg { width:15px; height:15px }
+.link { border:0; background:none; padding:0; font:inherit; font-size:13.5px; color:var(--text); text-decoration:underline; text-underline-offset:3px; cursor:pointer; align-self:flex-start } .link.muted { color:var(--muted); align-self:center }
+.save { display:inline-flex; justify-content:center; align-items:center; gap:8px; border:0; border-radius:12px; background:#c2f603; color:#09090b; font:inherit; font-size:15.5px; font-weight:700; padding:13px; cursor:pointer; transition:transform .12s, filter .15s }
+.save:hover { filter:brightness(.96) } .save:active { transform:scale(.98) } .save:disabled { opacity:.6 } .save svg { width:18px; height:18px }
+.err { color:var(--error); font-size:12.5px; margin:0 }
+.mbar, .scrim { display:none }
+
+@media (max-width:1180px) { .tariffs { grid-template-columns:1fr 1fr } .tariff.none { grid-column:1 / -1 } }
+@media (max-width:1000px) {
+  .calc { grid-template-columns:1fr }
+  .summary { position:fixed; left:0; right:0; bottom:0; top:auto; z-index:60; transform:translateY(105%); transition:transform .25s ease }
+  .summary.open { transform:none }
+  .sum-card { border-radius:20px 20px 0 0; max-height:85dvh; box-shadow:0 -10px 40px rgba(0,0,0,.25) }
+  .close-sheet { display:grid; place-items:center; border:0; background:var(--hover); width:32px; height:32px; border-radius:50%; cursor:pointer; color:var(--text) } .close-sheet svg { width:18px; height:18px }
+  .scrim { display:block; position:fixed; inset:0; background:rgba(0,0,0,.4); z-index:55 }
+  .mbar { display:flex; align-items:center; gap:10px; position:fixed; left:12px; right:12px; bottom:12px; z-index:50; padding:10px 12px; background:#09090b; color:#fafafa; border-radius:16px; box-shadow:0 10px 30px rgba(0,0,0,.3) }
+  .mbar.hidden { display:none }
+  .mbar div { flex:1; display:flex; flex-direction:column } .mbar small { color:#a1a1aa; font-size:11.5px } .mbar b { color:#c2f603; font-size:19px; font-variant-numeric:tabular-nums }
+  .mbar .button { color:#fafafa; border-color:#3f3f46 } .save.small { padding:10px 16px; font-size:14px }
+  .steps { padding-bottom:90px }
+}
+@media (max-width:700px) {
+  .grid { grid-template-columns:1fr } .tariffs { grid-template-columns:1fr }
+  .svc { grid-template-columns:1fr auto; } .svc-main { grid-column:1 / -1 } .svc-price { text-align:left }
+  .card { padding:16px } .chips { margin-left:0 }
+}
+@media (prefers-reduced-motion: reduce) { .tariff, .summary, .save { transition:none } .dot { animation:none } }
+</style>

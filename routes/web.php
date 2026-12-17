@@ -17,7 +17,24 @@ Route::get('/snmp/install.ps1', [\App\Http\Controllers\SnmpController::class, 's
 Route::get('/snmp/cclub-snmp.exe', [\App\Http\Controllers\SnmpController::class, 'binary'])->middleware('throttle:30,1');
 Route::get('/rustdesk/install.ps1', [\App\Http\Controllers\RemoteController::class, 'script'])->middleware('throttle:60,1');
 Route::post('/login', [ServiceController::class, 'login'])->middleware('throttle:login');
+// Client link to a quote (КП): no login, a 40-character token.
+Route::get('/q/{token}', [\App\Http\Controllers\SalesController::class, 'publicShow'])->middleware('throttle:60,1');
+Route::get('/q/{token}/pdf', [\App\Http\Controllers\SalesController::class, 'publicPdf'])->middleware('throttle:10,1');
+Route::post('/q/{token}/answer', [\App\Http\Controllers\SalesController::class, 'publicAnswer'])->middleware('throttle:5,1');
 Route::middleware('auth')->group(function () {
+    Route::get('/sales', [\App\Http\Controllers\SalesController::class, 'index']);
+    Route::post('/sales/preview', [\App\Http\Controllers\SalesController::class, 'preview'])->middleware('throttle:240,1');
+    Route::post('/sales/quotes', [\App\Http\Controllers\SalesController::class, 'store'])->middleware('throttle:30,1');
+    Route::get('/sales/quotes', [\App\Http\Controllers\SalesController::class, 'quotes']);
+    Route::get('/sales/quotes/{id}', [\App\Http\Controllers\SalesController::class, 'show'])->whereNumber('id');
+    Route::post('/sales/quotes/{id}/status', [\App\Http\Controllers\SalesController::class, 'status'])->whereNumber('id');
+    Route::get('/sales/quotes/{id}/pdf', [\App\Http\Controllers\SalesController::class, 'pdf'])->whereNumber('id')->middleware('throttle:10,1');
+    Route::get('/sales/prices', [\App\Http\Controllers\SalesController::class, 'prices']);
+    Route::post('/sales/prices/items', [\App\Http\Controllers\SalesController::class, 'saveItem']);
+    Route::post('/sales/prices/items/{id}', [\App\Http\Controllers\SalesController::class, 'saveItem'])->whereNumber('id');
+    Route::post('/sales/prices/tariffs/{id}', [\App\Http\Controllers\SalesController::class, 'saveTariff'])->whereNumber('id');
+    Route::post('/sales/prices/settings', [\App\Http\Controllers\SalesController::class, 'saveSettings']);
+    Route::post('/sales/prices/rate', [\App\Http\Controllers\SalesController::class, 'refreshRate'])->middleware('throttle:6,1');
     Route::get('/connection-requests',[\App\Http\Controllers\ConnectionRequestController::class,'index']);
     Route::post('/connection-requests/{lead}',[\App\Http\Controllers\ConnectionRequestController::class,'update']);
     Route::get('/club-map', [\App\Http\Controllers\ClubMapController::class, 'index']);
