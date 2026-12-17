@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3';
-import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { Check, ChevronDown, FileText, Minus, Plus, Search, Sparkles, X } from 'lucide-vue-next';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { Car, Check, ChevronDown, Cpu, FileText, LayoutGrid, ListChecks, Minus, Network, Package, Plus, RefreshCw, Search, Server, ShieldCheck, Sparkles, Wrench, X } from 'lucide-vue-next';
 import Shell from '../../Layouts/Shell.vue';
 
 type Item = { code: string; category: string; name: string; unit: string; price_usd: number | null; price_uzs: number | null; from: boolean;
@@ -38,6 +38,14 @@ const recommended = computed(() => (pcs.value || 0) >= 60 ? 'priority' : 'servic
 
 /* ---------- catalog ---------- */
 const cat = ref<string>('all');
+const catIcons: Record<string, unknown> = { packages: Package, visit: Car, network: Network, server: Server, hardware: Cpu, updates: RefreshCw, repair: Wrench, cplus: ShieldCheck };
+const totalIn = (c: string) => props.catalog.filter(i => i.category === c).length;
+function pickCat(c: string) {
+  cat.value = c;
+  svcTop.value?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  nextTick(() => svcTop.value?.querySelector('.side-item.on')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }));
+}
+const svcTop = ref<HTMLElement | null>(null);
 const query = ref('');
 const selectedCount = computed(() => Object.values(qty).filter(v => v > 0).length);
 const countIn = (c: string) => props.catalog.filter(i => i.category === c && (qty[i.code] ?? 0) > 0).length;
@@ -170,43 +178,53 @@ function reset() {
         </section>
 
         <!-- 3. Services -->
-        <section class="card">
+        <section ref="svcTop" class="card svc-card">
           <h2><span class="num">3</span>Разовые работы<span v-if="selectedCount" class="pill">{{ selectedCount }}</span></h2>
-          <div class="filters">
-            <label class="search"><Search aria-hidden="true" /><input v-model="query" type="search" placeholder="Найти услугу: точка сети, MikroTik, чистка…" aria-label="Найти услугу" /><button v-if="query" type="button" aria-label="Очистить" @click="query = ''"><X aria-hidden="true" /></button></label>
-            <div class="cats" role="tablist">
-              <button type="button" :class="{ on: cat === 'all' }" @click="cat = 'all'">Все</button>
-              <button v-if="selectedCount" type="button" :class="{ on: cat === 'picked' }" @click="cat = 'picked'">Выбрано <b>{{ selectedCount }}</b></button>
-              <button v-for="(title, k) in categories" :key="k" type="button" :class="{ on: cat === k }" @click="cat = String(k)">{{ title }}<b v-if="countIn(String(k))">{{ countIn(String(k)) }}</b></button>
-            </div>
-          </div>
-          <p v-if="!grouped.length" class="empty">Ничего не найдено. Попробуйте другое слово.</p>
-          <div v-for="g in grouped" :key="g.key" class="grp">
-            <h3 v-if="cat === 'all' || cat === 'picked' || query">{{ g.title }}</h3>
-            <ul>
-              <li v-for="i in g.items" :key="i.code" class="svc" :class="{ picked: (qty[i.code] ?? 0) > 0 }">
-                <div class="svc-main">
-                  <b>{{ i.name }}</b>
-                  <small v-if="i.note">{{ i.note }}</small>
-                  <span class="tags">
-                    <span v-if="i.free_with_tariff" class="tag ok">на тарифе бесплатно</span>
-                    <span v-if="volumeHint(i)" class="tag">{{ volumeHint(i) }}</span>
-                  </span>
-                </div>
-                <div class="svc-price"><b>{{ i.from ? 'от ' : '' }}{{ priceOf(i) }}</b><small>за {{ i.unit }}</small></div>
-                <div class="svc-qty">
-                  <button v-if="!(qty[i.code] > 0)" type="button" class="add" @click="add(i)"><Plus aria-hidden="true" />Добавить</button>
-                  <template v-else>
-                    <div class="stepper">
-                      <button type="button" aria-label="Меньше" @click="step(i, -1)"><Minus aria-hidden="true" /></button>
-                      <input :value="qty[i.code]" type="number" min="0" step="1" inputmode="decimal" :aria-label="'Количество: ' + i.name" @change="setQty(i.code, Number(($event.target as HTMLInputElement).value))" />
-                      <button type="button" aria-label="Больше" @click="step(i, 1)"><Plus aria-hidden="true" /></button>
+          <div class="svc-layout">
+            <nav class="side" aria-label="Категории услуг">
+              <button type="button" class="side-item" :class="{ on: cat === 'all' }" :aria-current="cat === 'all'" @click="pickCat('all')">
+                <LayoutGrid aria-hidden="true" /><span>Все услуги</span><em>{{ catalog.length }}</em>
+              </button>
+              <button type="button" class="side-item picked" :class="{ on: cat === 'picked' }" :disabled="!selectedCount" :aria-current="cat === 'picked'" @click="pickCat('picked')">
+                <ListChecks aria-hidden="true" /><span>Выбрано</span><b v-if="selectedCount">{{ selectedCount }}</b><em v-else>0</em>
+              </button>
+              <span class="side-sep" aria-hidden="true"></span>
+              <button v-for="(title, k) in categories" :key="k" type="button" class="side-item" :class="{ on: cat === k }" :aria-current="cat === k" @click="pickCat(String(k))">
+                <component :is="catIcons[String(k)] ?? Package" aria-hidden="true" /><span>{{ title }}</span>
+                <b v-if="countIn(String(k))">{{ countIn(String(k)) }}</b><em v-else>{{ totalIn(String(k)) }}</em>
+              </button>
+            </nav>
+            <div class="svc-body">
+              <label class="search"><Search aria-hidden="true" /><input v-model="query" type="search" placeholder="Найти услугу: точка сети, MikroTik, чистка…" aria-label="Найти услугу" /><button v-if="query" type="button" class="clear" aria-label="Очистить" @click="query = ''"><X aria-hidden="true" /></button></label>
+              <p v-if="!grouped.length" class="empty">{{ cat === 'picked' ? 'Пока ничего не выбрано.' : 'Ничего не найдено. Попробуйте другое слово.' }}</p>
+              <div v-for="g in grouped" :key="g.key" class="grp">
+                <h3>{{ g.title }}</h3>
+                <ul>
+                  <li v-for="i in g.items" :key="i.code" class="svc" :class="{ picked: (qty[i.code] ?? 0) > 0 }">
+                    <div class="svc-main">
+                      <b>{{ i.name }}</b>
+                      <small v-if="i.note">{{ i.note }}</small>
+                      <span v-if="i.free_with_tariff || volumeHint(i)" class="tags">
+                        <span v-if="i.free_with_tariff" class="tag ok">на тарифе бесплатно</span>
+                        <span v-if="volumeHint(i)" class="tag">{{ volumeHint(i) }}</span>
+                      </span>
                     </div>
-                    <button v-if="i.per_pc && pcs > 0 && qty[i.code] !== pcs" type="button" class="all-pc" @click="setQty(i.code, pcs)">на все {{ pcs }} ПК</button>
-                  </template>
-                </div>
-              </li>
-            </ul>
+                    <div class="svc-price"><b>{{ i.from ? 'от ' : '' }}{{ priceOf(i) }}</b><small>за {{ i.unit }}</small></div>
+                    <div class="svc-qty">
+                      <button v-if="!(qty[i.code] > 0)" type="button" class="add" @click="add(i)"><Plus aria-hidden="true" />Добавить</button>
+                      <template v-else>
+                        <div class="stepper">
+                          <button type="button" aria-label="Меньше" @click="step(i, -1)"><Minus aria-hidden="true" /></button>
+                          <input :value="qty[i.code]" type="number" min="0" step="1" inputmode="decimal" :aria-label="'Количество: ' + i.name" @change="setQty(i.code, Number(($event.target as HTMLInputElement).value))" />
+                          <button type="button" aria-label="Больше" @click="step(i, 1)"><Plus aria-hidden="true" /></button>
+                        </div>
+                        <button v-if="i.per_pc && pcs > 0 && qty[i.code] !== pcs" type="button" class="all-pc" @click="setQty(i.code, pcs)">на все {{ pcs }} ПК</button>
+                      </template>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </div>
           </div>
         </section>
       </div>
@@ -296,24 +314,24 @@ function reset() {
 .field { display:flex; flex-direction:column; gap:8px } .lbl { font-size:13px; color:var(--muted); font-weight:500 }
 .pcs { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
 .pcs input { width:84px; text-align:center; font:inherit; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; border:1px solid var(--border); border-radius:var(--radius-control); padding:6px; background:var(--field); color:var(--text) }
-.round { width:38px; height:38px; border-radius:50%; border:1px solid var(--border); background:var(--surface); display:grid; place-items:center; cursor:pointer; color:var(--text) }
+.round { padding:0; min-height:0; width:38px; height:38px; border-radius:50%; border:1px solid var(--border); background:var(--surface); display:grid; place-items:center; cursor:pointer; color:var(--text) }
 .round svg { width:16px; height:16px } .round:hover { background:var(--hover) }
 .chips { display:flex; gap:6px; margin-left:6px }
-.chips button, .cats button { border:1px solid var(--border); background:var(--surface); border-radius:20px; padding:6px 12px; font:inherit; font-size:13px; color:var(--muted); cursor:pointer; white-space:nowrap }
-.chips button.on, .cats button.on { background:#09090b; color:#fafafa; border-color:#09090b }
+.chips button { min-height:0; border:1px solid var(--border); background:var(--surface); border-radius:20px; padding:6px 12px; font:inherit; font-size:13px; color:var(--muted); cursor:pointer; white-space:nowrap }
+.chips button.on { background:#09090b; color:#fafafa; border-color:#09090b }
 .seg { display:inline-flex; border:1px solid var(--border); border-radius:12px; padding:3px; background:var(--surface-2, var(--hover)) }
-.seg button { border:0; background:none; padding:8px 14px; border-radius:9px; font:inherit; font-size:14px; font-weight:500; color:var(--muted); cursor:pointer }
+.seg button { min-height:0; border:0; background:none; padding:8px 14px; border-radius:9px; font:inherit; font-size:14px; font-weight:500; color:var(--muted); cursor:pointer }
 .seg button.on { background:var(--surface); color:var(--text); box-shadow:0 1px 3px rgba(0,0,0,.12) }
 .seg button:disabled { opacity:.45; cursor:not-allowed }
 .seg.small button { padding:6px 10px; font-size:12.5px }
 
-.tariffs { display:grid; grid-template-columns:1fr 1fr 0.8fr; gap:12px }
-.tariff { position:relative; text-align:left; display:flex; flex-direction:column; gap:4px; border:1.5px solid var(--border); border-radius:14px; padding:16px; background:var(--surface); cursor:pointer; font:inherit; color:var(--text); transition:border-color .15s, box-shadow .15s, transform .15s }
-.tariff:hover { border-color:var(--border-strong); transform:translateY(-1px) }
+.tariffs { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; padding-top:8px }
+.tariff { position:relative; text-align:left; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; white-space:normal; min-height:0; line-height:1.35; font-weight:400; gap:4px; border:1.5px solid var(--border); border-radius:14px; padding:16px; background:var(--surface); cursor:pointer; font:inherit; color:var(--text); transition:border-color .15s, box-shadow .15s, transform .15s }
+.tariff:hover { border-color:var(--border-strong); transform:translateY(-1px); opacity:1 }
 .tariff.on { border-color:#9bc400; box-shadow:0 0 0 4px rgba(194,246,3,.22) }
 .reco { position:absolute; top:-11px; left:14px; display:inline-flex; align-items:center; gap:4px; background:#c2f603; color:#09090b; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:20px }
 .reco svg { width:12px; height:12px }
-.t-name { display:flex; justify-content:space-between; align-items:center; font-weight:700; font-size:15px }
+.t-name { display:flex; justify-content:space-between; align-items:center; gap:8px; font-weight:700; font-size:15px; width:100% }
 .radio { width:20px; height:20px; border-radius:50%; border:1.5px solid var(--border-strong); display:grid; place-items:center }
 .tariff.on .radio { background:#c2f603; border-color:#9bc400; color:#09090b } .radio svg { width:13px; height:13px }
 .t-price { font-size:30px; font-weight:800; letter-spacing:-.03em; font-variant-numeric:tabular-nums; margin-top:6px }
@@ -324,38 +342,52 @@ function reset() {
 .tariff li { display:flex; gap:7px; font-size:12.5px; line-height:1.35 } .tariff li svg { width:14px; height:14px; flex:none; color:#86ae00; margin-top:1px }
 .tariff.none { justify-content:flex-start }
 
-.filters { display:flex; flex-direction:column; gap:10px; margin-bottom:6px; padding:2px 0 8px }
 .search { display:flex; align-items:center; gap:8px; border:1px solid var(--border); border-radius:12px; padding:0 12px; background:var(--field); height:44px }
 .search svg { width:17px; height:17px; color:var(--muted); flex:none }
 .search input { flex:1; border:0; background:none; outline:none; font:inherit; font-size:15px; color:var(--text); min-width:0; padding:0; box-shadow:none; height:100% }
-.search button { border:0; background:none; color:var(--muted); cursor:pointer; display:grid; place-items:center; padding:4px }
-.cats { display:flex; gap:6px; overflow-x:auto; padding-bottom:2px; scrollbar-width:thin }
-.cats b { margin-left:5px; background:#c2f603; color:#09090b; border-radius:9px; padding:0 6px; font-size:11.5px }
+.search .clear { border:0; background:none; color:var(--muted); cursor:pointer; display:grid; place-items:center; padding:4px; min-height:0 }
+.svc-card { scroll-margin-top:90px }
+.svc-layout { display:grid; grid-template-columns:220px minmax(0,1fr); gap:16px; align-items:start }
+.side { position:sticky; top:84px; display:flex; flex-direction:column; gap:2px; padding:6px; border:1px solid var(--border); border-radius:14px; background:var(--hover) }
+.side-item { display:flex; align-items:center; justify-content:flex-start; gap:10px; width:100%; min-height:40px; padding:8px 10px; border:0; border-radius:10px;
+  background:transparent; color:var(--muted); font-size:13.5px; font-weight:500; text-align:left; white-space:normal; line-height:1.25; transition:background .15s, color .15s }
+.side-item:hover { background:var(--surface); color:var(--text); opacity:1 }
+.side-item.on { background:#09090b; color:#fafafa; box-shadow:0 2px 8px rgba(0,0,0,.18) }
+.side-item.on svg { color:#c2f603 }
+.side-item span { flex:1; min-width:0 }
+.side-item em { font-style:normal; font-size:12px; color:var(--subtle); font-variant-numeric:tabular-nums }
+.side-item.on em { color:#a1a1aa }
+.side-item b { min-width:20px; height:20px; padding:0 6px; border-radius:10px; background:#c2f603; color:#09090b; font-size:11.5px; display:inline-grid; place-items:center }
+.side-item:disabled { opacity:.45; background:transparent }
+.side-sep { height:1px; background:var(--border); margin:4px 8px }
+.svc-body { min-width:0; display:flex; flex-direction:column }
+.svc-body .grp:first-of-type h3 { margin-top:14px }
 .grp h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:16px 0 6px }
 .grp ul { list-style:none; margin:0; padding:0; border:1px solid var(--border); border-radius:12px; overflow:hidden }
-.svc { display:grid; grid-template-columns:minmax(0,1fr) 120px 190px; gap:12px; align-items:center; padding:11px 14px; border-top:1px solid var(--border); transition:background .15s }
+.svc { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:'main price' 'main qty'; column-gap:16px; row-gap:6px; align-items:center; padding:11px 14px; border-top:1px solid var(--border); transition:background .15s }
 .svc:first-child { border-top:0 }
 .svc.picked { background:linear-gradient(90deg, rgba(194,246,3,.12), transparent 60%); box-shadow:inset 3px 0 0 #9bc400 }
-.svc-main { display:flex; flex-direction:column; gap:2px; min-width:0 } .svc-main b { font-weight:600; font-size:14.5px }
+.svc-main { grid-area:main; display:flex; flex-direction:column; gap:2px; min-width:0; align-self:center } .svc-main b { font-weight:600; font-size:14.5px }
 .svc-main small { color:var(--muted); font-size:12.5px; line-height:1.35 }
 .tags { display:flex; gap:5px; flex-wrap:wrap; margin-top:3px } .tag { font-size:11px; padding:2px 7px; border-radius:6px; background:var(--hover); color:var(--muted) } .tag.ok { background:var(--success-bg); color:var(--success) }
-.svc-price { text-align:right; display:flex; flex-direction:column } .svc-price b { font-variant-numeric:tabular-nums; font-size:14.5px } .svc-price small { color:var(--subtle); font-size:12px }
-.svc-qty { display:flex; justify-content:flex-end; align-items:center; gap:8px; flex-wrap:wrap }
-.add { display:inline-flex; align-items:center; gap:5px; border:1px solid var(--border); background:var(--surface); border-radius:10px; padding:7px 12px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer; color:var(--text) }
+.svc-price { grid-area:price; text-align:right; display:flex; flex-direction:row; gap:5px; align-items:baseline; justify-content:flex-end; white-space:nowrap; align-self:end } .svc-price b { font-variant-numeric:tabular-nums; font-size:14.5px } .svc-price small { color:var(--subtle); font-size:12px }
+.svc-qty { grid-area:qty; display:flex; flex-direction:column; align-items:flex-end; gap:4px; align-self:start }
+.add { min-height:0; display:inline-flex; align-items:center; gap:5px; border:1px solid var(--border); background:var(--surface); border-radius:10px; padding:7px 12px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer; color:var(--text) }
 .add:hover { border-color:#9bc400; background:rgba(194,246,3,.1) } .add svg { width:15px; height:15px }
 .stepper { display:inline-flex; align-items:center; border:1px solid #9bc400; border-radius:10px; overflow:hidden; background:var(--surface) }
-.stepper button { width:32px; height:34px; border:0; background:none; display:grid; place-items:center; cursor:pointer; color:var(--text) } .stepper button:hover { background:var(--hover) }
+.stepper button { width:32px; height:34px; min-height:0; padding:0; border-radius:0; border:0; background:none; display:grid; place-items:center; cursor:pointer; color:var(--text) } .stepper button:hover { background:var(--hover) }
 .stepper svg { width:14px; height:14px }
 .stepper input { width:52px; text-align:center; border:0; background:none; font:inherit; font-weight:700; font-variant-numeric:tabular-nums; color:var(--text); padding:0; height:34px; box-shadow:none; -moz-appearance:textfield }
 .stepper input::-webkit-inner-spin-button { -webkit-appearance:none }
-.all-pc { border:0; background:none; color:var(--accent-text); font:inherit; font-size:12px; cursor:pointer; padding:0; text-decoration:underline; text-underline-offset:2px }
+.all-pc { min-height:0; border:0; background:none; color:var(--accent-text); font:inherit; font-size:12px; cursor:pointer; padding:0; text-decoration:underline; text-underline-offset:2px }
 .empty { color:var(--muted); padding:20px 0; text-align:center }
 
 .summary { position:sticky; top:84px }
-.sum-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-card); padding:18px; display:flex; flex-direction:column; gap:12px; max-height:calc(100dvh - 100px); overflow-y:auto; box-shadow:0 10px 30px rgba(9,9,11,.06) }
+.sum-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-card); padding:18px; display:flex; flex-direction:column; gap:12px; max-height:calc(100dvh - 100px); overflow-y:auto; scrollbar-width:none; box-shadow:0 10px 30px rgba(9,9,11,.06) }
+.sum-card::-webkit-scrollbar { display:none }
 .sum-head { display:flex; align-items:center; gap:8px } .sum-head h2 { margin:0; font-size:17px; flex:1 }
 .dot { width:8px; height:8px; border-radius:50%; background:#9bc400; animation:pulse 1s infinite } @keyframes pulse { 50% { opacity:.3 } }
-.close-sheet { display:none }
+.close-sheet { display:none; min-height:0; padding:0 }
 .block { display:flex; flex-direction:column; gap:6px; padding-bottom:10px; border-bottom:1px dashed var(--border) }
 .b-title { font-size:11.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600 }
 .sline { display:flex; justify-content:space-between; gap:12px; font-size:13.5px } .sline > span { min-width:0 } .sline b { white-space:nowrap; font-variant-numeric:tabular-nums }
@@ -375,13 +407,19 @@ function reset() {
 .tot span { font-size:13px; color:var(--muted) } .tot b { font-size:20px; font-variant-numeric:tabular-nums; letter-spacing:-.02em } .tot small { grid-column:1 / -1; text-align:right; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
 .tot.first { background:#09090b; color:#fafafa } .tot.first span, .tot.first small { color:#a1a1aa } .tot.first b { color:#c2f603; font-size:26px }
 .saved { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; color:var(--success) } .saved svg { width:15px; height:15px }
-.link { border:0; background:none; padding:0; font:inherit; font-size:13.5px; color:var(--text); text-decoration:underline; text-underline-offset:3px; cursor:pointer; align-self:flex-start } .link.muted { color:var(--muted); align-self:center }
+.link { min-height:0; border:0; background:none; padding:0; font:inherit; font-size:13.5px; color:var(--text); text-decoration:underline; text-underline-offset:3px; cursor:pointer; align-self:flex-start } .link.muted { color:var(--muted); align-self:center }
 .save { display:inline-flex; justify-content:center; align-items:center; gap:8px; border:0; border-radius:12px; background:#c2f603; color:#09090b; font:inherit; font-size:15.5px; font-weight:700; padding:13px; cursor:pointer; transition:transform .12s, filter .15s }
 .save:hover { filter:brightness(.96) } .save:active { transform:scale(.98) } .save:disabled { opacity:.6 } .save svg { width:18px; height:18px }
 .err { color:var(--error); font-size:12.5px; margin:0 }
 .mbar, .scrim { display:none }
 
-@media (max-width:1180px) { .tariffs { grid-template-columns:1fr 1fr } .tariff.none { grid-column:1 / -1 } }
+@media (max-width:1360px) {
+  .svc-layout { grid-template-columns:1fr; gap:12px }
+  .side { position:static; flex-direction:row; overflow-x:auto; scrollbar-width:none; padding:4px; gap:4px; -webkit-mask-image:linear-gradient(90deg,#000 92%,transparent) }
+  .side::-webkit-scrollbar { display:none }
+  .side-item { width:auto; flex:none; white-space:nowrap; min-height:36px; padding:6px 12px }
+  .side-item em { display:none } .side-sep { display:none }
+}
 @media (max-width:1000px) {
   .calc { grid-template-columns:1fr }
   .summary { position:fixed; left:0; right:0; bottom:0; top:auto; z-index:60; transform:translateY(105%); transition:transform .25s ease }
@@ -397,7 +435,7 @@ function reset() {
 }
 @media (max-width:700px) {
   .grid { grid-template-columns:1fr } .tariffs { grid-template-columns:1fr }
-  .svc { grid-template-columns:1fr auto; } .svc-main { grid-column:1 / -1 } .svc-price { text-align:left }
+  .svc { grid-template-columns:1fr auto; grid-template-areas:'main main' 'price qty' } .svc-price { justify-content:flex-start; align-self:center } .svc-qty { flex-direction:row; align-items:center; align-self:center }
   .card { padding:16px } .chips { margin-left:0 }
 }
 @media (prefers-reduced-motion: reduce) { .tariff, .summary, .save { transition:none } .dot { animation:none } }
