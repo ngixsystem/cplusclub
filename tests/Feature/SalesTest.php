@@ -111,7 +111,7 @@ class SalesTest extends TestCase
 
         $p200 = \App\Domain\Sales\Equipment::preset(190);
         $this->assertSame(2, $p200['servers']);
-        $this->assertSame(2, $pick($p200, 'mb_d3051_1g'));
+        $this->assertSame(2, $pick($p200, 'mb_z890_tomahawk'));
         $this->assertSame(8, $pick($p200, 'ram_48'));                                         // 2 × 192 GB
         $this->assertSame(1, $pick($p200, 'rt_ccr2116'));
         $this->assertSame(5, $pick($p200, 'sw_pxt_48tx'));

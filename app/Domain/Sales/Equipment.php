@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
  * the owner on the «Прайс» page; until then a line shows «цена по запросу».
  *
  * Sizing (CCBoot guidance: 128 GB RAM for 60–200 PCs, two or more servers with load balancing
- * above 100 PCs): one MSI D3051 server up to 100 PCs, two from 150; 10G between servers,
+ * above 100 PCs): one server on gaming parts (MSI Z890, Intel Core Ultra, DDR5) up to 100 PCs, two from 150; 10G between servers,
  * switches and the router; one 48-port Pixietech access switch per 48 ports with 10% spare,
  * a Pixietech aggregation switch from 100 PCs; MikroTik sized by club.
  */
@@ -31,23 +31,24 @@ final class Equipment
     public static function catalog(): array
     {
         $rows = [
-            ['mb_d3051_1g', 'motherboard', 'MSI', 'D3051GB2N-1G', 'AM5, AMD EPYC 4004/4005 и Ryzen 7000/9000, 4 × DDR5 ECC UDIMM, 2 × 1G, BMC AST2600, mATX'],
-            ['mb_d3051_10g', 'motherboard', 'MSI', 'D3051GB2N-10G', 'Как D3051GB2N-1G, плюс 2 × 10GBase-T на плате. К SFP+ коммутатора — через модули 10GBase-T'],
-            ['cpu_epyc_4345p', 'cpu', 'AMD', 'EPYC 4345P', '8 ядер / 16 потоков, AM5, серверная линейка'],
-            ['cpu_epyc_4465p', 'cpu', 'AMD', 'EPYC 4465P', '12 ядер / 24 потока, AM5, серверная линейка'],
-            ['cpu_ryzen_9700x', 'cpu', 'AMD', 'Ryzen 7 9700X', '8 ядер / 16 потоков, AM5'],
-            ['cpu_ryzen_9900x', 'cpu', 'AMD', 'Ryzen 9 9900X', '12 ядер / 24 потока, AM5'],
-            ['cool_am5', 'cooler', '—', 'Башенный кулер AM5', 'Для процессоров до 170 Вт, под корпус 4U'],
-            ['ram_32', 'ram', '—', 'DDR5 ECC UDIMM 32 ГБ 5600', 'Серверная память с коррекцией ошибок'],
-            ['ram_48', 'ram', '—', 'DDR5 ECC UDIMM 48 ГБ 5600', 'Серверная память с коррекцией ошибок'],
+            ['mb_z890_pro', 'motherboard', 'MSI', 'PRO Z890-A WIFI', 'LGA1851, Intel Core Ultra 200S, 4 × DDR5 до 256 ГБ, ATX'],
+            ['mb_z890_tomahawk', 'motherboard', 'MSI', 'MAG Z890 TOMAHAWK WIFI', 'LGA1851, игровая серия MAG, усиленное питание, 4 × DDR5 до 256 ГБ, ATX'],
+            ['mb_z890_carbon', 'motherboard', 'MSI', 'MPG Z890 CARBON WIFI', 'LGA1851, топовая игровая серия MPG, 4 × DDR5 до 256 ГБ, ATX'],
+            ['cpu_ultra5_245k', 'cpu', 'Intel', 'Core Ultra 5 245K', '14 ядер (6P + 8E), LGA1851'],
+            ['cpu_ultra7_265k', 'cpu', 'Intel', 'Core Ultra 7 265K', '20 ядер (8P + 12E), LGA1851'],
+            ['cpu_ultra9_285k', 'cpu', 'Intel', 'Core Ultra 9 285K', '24 ядра (8P + 16E), LGA1851'],
+            ['cool_tower', 'cooler', '—', 'Башенный кулер LGA1851', 'Высота до 160 мм — входит в корпус 4U'],
+            ['cool_aio360', 'cooler', '—', 'СЖО 360 мм LGA1851', 'Для Core Ultra 9 под длительной нагрузкой; нужен корпус с местом под радиатор'],
+            ['ram_32', 'ram', 'Kingston', 'FURY Beast DDR5 32 ГБ 6000', 'Игровая DDR5, модуль 32 ГБ'],
+            ['ram_48', 'ram', 'Kingston', 'FURY Beast DDR5 48 ГБ 6000', 'Игровая DDR5, модуль 48 ГБ'],
             ['nvme_4tb', 'ssd_game', 'Samsung', '990 PRO 4 ТБ', 'NVMe M.2 PCIe 4.0 — игровой диск'],
             ['nvme_2tb', 'ssd_game', 'Samsung', '990 PRO 2 ТБ', 'NVMe M.2 PCIe 4.0'],
             ['sata_1tb', 'ssd_wb', 'Samsung', '870 EVO 1 ТБ', 'SATA SSD — writeback, два диска для балансировки'],
             ['sata_2tb', 'ssd_wb', 'Samsung', '870 EVO 2 ТБ', 'SATA SSD — writeback, два диска для балансировки'],
             ['sata_500', 'ssd_sys', 'Samsung', '870 EVO 500 ГБ', 'SATA SSD — Windows Server и образ'],
             ['nic_x710', 'nic', 'Intel', 'X710-DA2', 'PCIe, 2 × 10G SFP+ — сервер к коммутатору'],
-            ['case_4u', 'case', '—', 'Серверный корпус 4U 19"', 'ATX/mATX, места под 2.5"/3.5", рельсы'],
-            ['psu_750', 'psu', '—', 'Блок питания 750 Вт 80+ Gold', 'ATX'],
+            ['case_4u', 'case', '—', 'Серверный корпус 4U 19"', 'Под игровую ATX-плату, места под 2.5"/3.5", рельсы'],
+            ['psu_850', 'psu', '—', 'Блок питания 850 Вт 80+ Gold', 'ATX 3.1'],
             ['rt_rb5009', 'router', 'MikroTik', 'RB5009UG+S+IN', '7 × 1G, 1 × 2.5G, 1 × 10G SFP+, 4 ядра — до ~100 ПК, 2 провайдера'],
             ['rt_ccr2004', 'router', 'MikroTik', 'CCR2004-16G-2S+', '16 × 1G, 2 × 10G SFP+, 4 ядра — 100–200 ПК'],
             ['rt_ccr2116', 'router', 'MikroTik', 'CCR2116-12G-4S+', '12 × 1G, 4 × 10G SFP+, 16 ядер — большие клубы, несколько провайдеров'],
@@ -83,14 +84,15 @@ final class Equipment
         $panels = (int) ceil($ports / 24);
 
         $perServer = match (true) {
-            $size <= 30 => ['cpu_epyc_4345p' => 1, 'ram_32' => 2, 'nvme_4tb' => 1, 'sata_1tb' => 2],
-            $size <= 50 => ['cpu_epyc_4345p' => 1, 'ram_48' => 2, 'nvme_4tb' => 1, 'sata_1tb' => 2],
-            $size <= 100 => ['cpu_epyc_4465p' => 1, 'ram_32' => 4, 'nvme_4tb' => 2, 'sata_2tb' => 2],
-            $size <= 150 => ['cpu_epyc_4465p' => 1, 'ram_32' => 4, 'nvme_4tb' => 2, 'sata_1tb' => 2],
-            default => ['cpu_epyc_4465p' => 1, 'ram_48' => 4, 'nvme_4tb' => 2, 'sata_2tb' => 2],
+            $size <= 30 => ['cpu_ultra5_245k' => 1, 'ram_32' => 2, 'nvme_4tb' => 1, 'sata_1tb' => 2],
+            $size <= 50 => ['cpu_ultra7_265k' => 1, 'ram_48' => 2, 'nvme_4tb' => 1, 'sata_1tb' => 2],
+            $size <= 100 => ['cpu_ultra7_265k' => 1, 'ram_32' => 4, 'nvme_4tb' => 2, 'sata_2tb' => 2],
+            $size <= 150 => ['cpu_ultra7_265k' => 1, 'ram_32' => 4, 'nvme_4tb' => 2, 'sata_1tb' => 2],
+            default => ['cpu_ultra9_285k' => 1, 'ram_48' => 4, 'nvme_4tb' => 2, 'sata_2tb' => 2],
         };
         $cpu = array_slice($perServer, 0, 1, true);
-        $server = ['mb_d3051_1g' => 1] + $cpu + ['cool_am5' => 1] + array_slice($perServer, 1, null, true) + ['sata_500' => 1, 'nic_x710' => 1, 'case_4u' => 1, 'psu_750' => 1];
+        $board = $size >= 100 ? 'mb_z890_tomahawk' : 'mb_z890_pro';
+        $server = [$board => 1] + $cpu + ['cool_tower' => 1] + array_slice($perServer, 1, null, true) + ['sata_500' => 1, 'nic_x710' => 1, 'case_4u' => 1, 'psu_850' => 1];
         $router = $size <= 50 ? 'rt_rb5009' : ($size <= 150 ? 'rt_ccr2004' : 'rt_ccr2116');
         $uplinks = $big ? 2 : 1;                              // 2 × 10G (LACP) per access switch in big clubs
         $dac = $servers * 2 + 1 + ($core ? $access * $uplinks : max(0, $access - 1));

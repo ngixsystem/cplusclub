@@ -259,7 +259,7 @@ function reset() {
         <section class="card eq-card">
           <h2><span class="num">4</span>Серверное и сетевое оборудование<span v-if="eq.on && eq.servers" class="pill dark">{{ eq.servers }} {{ eq.servers > 1 ? 'сервера' : 'сервер' }}</span></h2>
           <div v-if="!eq.on" class="eq-empty">
-            <div class="eq-hero"><HardDrive aria-hidden="true" /><div><b>Подберём оборудование под клуб</b><p>Сервер на MSI D3051 для CCBoot / iCafeCloud, коммутаторы Pixietech, роутер MikroTik, стойку и ИБП — готовой сборкой, которую можно поменять.</p></div></div>
+            <div class="eq-hero"><HardDrive aria-hidden="true" /><div><b>Подберём оборудование под клуб</b><p>Сервер на игровых комплектующих (MSI Z890, Intel Core Ultra, DDR5) для CCBoot / iCafeCloud, коммутаторы Pixietech, роутер MikroTik, стойку и ИБП — готовой сборкой, которую можно поменять.</p></div></div>
             <div class="eq-sizes">
               <button v-for="n in sizes" :key="n" type="button" class="size" :class="{ reco: n === sizeFor }" :disabled="eq.loading" @click="loadPreset(n)"><b>{{ n }}</b><span>ПК</span><em v-if="n === sizeFor">для {{ pcs }} ПК</em></button>
             </div>
