@@ -106,6 +106,10 @@ final class Calculator
         $monthlySellerOff = $scope === 'all' ? round($monthlyList * $discount / 100, 2) : 0.0;
         $once = round($onceAfter - $onceSellerOff, 2);
         $monthly = round($monthlyList - $monthlySellerOff, 2);
+        // Equipment: supplier prices, no discounts; lines without a price are shown «по запросу».
+        $eqIn = is_array($in['equipment'] ?? null) ? $in['equipment'] : [];
+        $eq = Equipment::price($eqIn['lines'] ?? [], $rate);
+        $eq += ['size' => isset($eqIn['size']) ? (int) $eqIn['size'] : null, 'servers' => isset($eqIn['servers']) ? max(1, (int) $eqIn['servers']) : null];
 
         return [
             'rate' => $rate, 'pcs' => $pcs, 'city' => ($in['city'] ?? 'tashkent') === 'region' ? 'region' : 'tashkent',
@@ -113,11 +117,13 @@ final class Calculator
                 'features' => json_decode($tariff->features, true)] : null,
             'discount' => $discount, 'discount_scope' => $scope, 'subscriber_pct' => $subPct,
             'lines' => $lines,
+            'equipment' => $eq,
             'totals' => [
                 'monthly_list' => $monthlyList, 'monthly_off' => $monthlySellerOff, 'monthly' => $monthly, 'monthly_uzs' => $toUzs($monthly),
                 'once_list' => $onceList, 'once_benefits' => round($onceList - $onceAfter, 2), 'once_seller_off' => $onceSellerOff,
                 'once' => $once, 'once_uzs' => $toUzs($once),
-                'first' => round($monthly + $once, 2), 'first_uzs' => $toUzs($monthly + $once),
+                'equipment' => $eq['total'], 'equipment_uzs' => $eq['total_uzs'], 'equipment_missing' => $eq['missing'],
+                'first' => round($monthly + $once + $eq['total'], 2), 'first_uzs' => $toUzs($monthly + $once + $eq['total']),
                 'saved' => round($onceList - $once + $monthlySellerOff, 2),
                 'has_from' => collect($lines)->contains(fn ($l) => $l['from'] && ! $l['free']),
             ],

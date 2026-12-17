@@ -7,11 +7,34 @@ import Shell from '../../Layouts/Shell.vue';
 type Vol = { min: number; pct?: number | null; uzs?: number | null };
 type Item = { id: number; code: string; category: string; name: string; unit: string; price_usd: string | null; price_uzs: number | null; from_price: boolean;
   volume: Vol[] | null; discountable: boolean; free_with_tariff: boolean; per_pc: boolean; note: string | null; active: boolean; sort: number };
+type Eq = { id: number; code: string; kind: string; brand: string; model: string; specs: string | null; price_usd: number | null; active: boolean };
 type Tariff = { id: number; code: string; name: string; base_usd: number; per_pc_usd: number; features: string[]; active: boolean };
 const props = defineProps<{ categories: Record<string, string>; items: Item[]; tariffs: Tariff[]; settings: Record<string, any>;
-  rate: { rate: number; date: string; source: string }; history: { subject: string; before: string | null; after: string | null; created_at: string; name: string | null }[] }>();
+  rate: { rate: number; date: string; source: string }; equipment: Eq[]; kinds: Record<string, string>; history: { subject: string; before: string | null; after: string | null; created_at: string; name: string | null }[] }>();
 
-const tab = ref<'items' | 'tariffs' | 'terms' | 'history'>('items');
+const tab = ref<'items' | 'equipment' | 'tariffs' | 'terms' | 'history'>('items');
+
+/* Equipment: supplier prices typed right in the list */
+const eqPrice = ref<Record<number, string>>(Object.fromEntries(props.equipment.map(i => [i.id, i.price_usd !== null ? String(i.price_usd) : ''])));
+const eqSaved = ref<Record<number, boolean>>({});
+const noPrice = computed(() => props.equipment.filter(i => i.active && !(i.price_usd && i.price_usd > 0)).length);
+function saveEq(i: Eq, patch: Partial<Eq> = {}) {
+  const raw = eqPrice.value[i.id]?.toString().replace(',', '.').trim();
+  const price = raw === '' ? null : Number(raw);
+  if (raw !== '' && !Number.isFinite(price)) return;
+  if (!Object.keys(patch).length && price === i.price_usd) return;
+  router.post(`/sales/prices/equipment/${i.id}`, { kind: i.kind, brand: i.brand, model: i.model, specs: i.specs, price_usd: price, active: i.active, ...patch },
+    { preserveScroll: true, preserveState: true, onSuccess: () => { eqSaved.value[i.id] = true; setTimeout(() => (eqSaved.value[i.id] = false), 1500); } });
+}
+const ef = useForm({ kind: 'switch_access', brand: '', model: '', specs: '', price_usd: '' as string | number, active: true });
+const eqEditing = ref<Eq | null>(null), eqCreating = ref(false);
+function openEq(i: Eq | null) {
+  eqEditing.value = i; eqCreating.value = !i;
+  ef.defaults({ kind: i?.kind ?? 'switch_access', brand: i?.brand ?? '', model: i?.model ?? '', specs: i?.specs ?? '', price_usd: i?.price_usd ?? '', active: i?.active ?? true }); ef.reset(); ef.clearErrors();
+}
+const closeEq = () => { eqEditing.value = null; eqCreating.value = false; };
+const submitEq = () => ef.transform(d => ({ ...d, price_usd: d.price_usd === '' ? null : Number(d.price_usd) }))
+  .post(eqEditing.value ? `/sales/prices/equipment/${eqEditing.value.id}` : '/sales/prices/equipment', { preserveScroll: true, onSuccess: closeEq });
 const q = ref(''), cat = ref('all'), showOff = ref(false);
 const list = computed(() => props.items.filter(i => (cat.value === 'all' || i.category === cat.value) && (showOff.value || i.active)
   && (!q.value.trim() || i.name.toLowerCase().includes(q.value.trim().toLowerCase()))));
@@ -64,7 +87,7 @@ const diff = (h: { before: string | null; after: string | null }) => {
     </header>
 
     <div class="tabs" role="tablist">
-      <button v-for="[k, l] in [['items', 'Услуги'], ['tariffs', 'Тарифы'], ['terms', 'Скидки и условия'], ['history', 'История']]" :key="k" type="button" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="tab = k as any">{{ l }}</button>
+      <button v-for="[k, l] in [['items', 'Услуги'], ['equipment', 'Оборудование'], ['tariffs', 'Тарифы'], ['terms', 'Скидки и условия'], ['history', 'История']]" :key="k" type="button" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="tab = k as any">{{ l }}</button>
     </div>
 
     <section v-if="tab === 'items'" class="panel">
@@ -84,6 +107,26 @@ const diff = (h: { before: string | null; after: string | null }) => {
                   <span v-if="i.volume?.length" class="tag">объёмная цена</span><span v-if="!i.active" class="tag warn">скрыта</span></span></div>
               <b class="i-price">{{ price(i) }}</b>
               <button type="button" class="button ghost small" @click="open(i)"><Pencil aria-hidden="true" />Изменить</button>
+            </li>
+          </ul>
+        </div>
+      </template>
+    </section>
+
+    <section v-if="tab === 'equipment'" class="panel">
+      <div class="tools">
+        <p class="eq-hint">Впишите цену поставщика в долларах — она сохраняется сразу, когда вы уходите из поля. Без цены позиция идёт в КП как «по запросу».<b v-if="noPrice"> Без цены: {{ noPrice }}.</b></p>
+        <button type="button" class="button" @click="openEq(null)"><Plus aria-hidden="true" />Добавить оборудование</button>
+      </div>
+      <template v-for="(title, k) in kinds" :key="k">
+        <div v-if="equipment.some(i => i.kind === k)" class="grp">
+          <h3>{{ title }}</h3>
+          <ul>
+            <li v-for="i in equipment.filter(x => x.kind === k)" :key="i.id" class="eqrow" :class="{ off: !i.active }">
+              <div class="i-name"><b>{{ i.brand !== '—' ? i.brand + ' ' : '' }}{{ i.model }}</b><small v-if="i.specs">{{ i.specs }}</small></div>
+              <label class="price-in" :class="{ empty: !eqPrice[i.id], saved: eqSaved[i.id] }"><span>$</span><input v-model="eqPrice[i.id]" inputmode="decimal" placeholder="цена" :aria-label="'Цена ' + i.model" @blur="saveEq(i)" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()" /></label>
+              <label class="chk small"><input type="checkbox" :checked="i.active" @change="saveEq(i, { active: ($event.target as HTMLInputElement).checked })" />в подборе</label>
+              <button type="button" class="button ghost small" @click="openEq(i)"><Pencil aria-hidden="true" /></button>
             </li>
           </ul>
         </div>
@@ -116,6 +159,20 @@ const diff = (h: { before: string | null; after: string | null }) => {
       <p v-if="!history.length" class="muted">Изменений пока не было.</p>
       <ul v-else class="hist"><li v-for="(h, n) in history" :key="n"><b>{{ h.subject }}</b><span>{{ diff(h) }}</span><small>{{ h.name ?? '—' }} · {{ when(h.created_at) }}</small></li></ul>
     </section>
+
+    <div v-if="eqEditing || eqCreating" class="scrim" @click.self="closeEq">
+      <form class="drawer" @submit.prevent="submitEq">
+        <div class="d-head"><h2>{{ eqEditing ? 'Изменить оборудование' : 'Новое оборудование' }}</h2><button type="button" class="x" aria-label="Закрыть" @click="closeEq"><X aria-hidden="true" /></button></div>
+        <label>Тип<select v-model="ef.kind"><option v-for="(t, k) in kinds" :key="k" :value="k">{{ t }}</option></select></label>
+        <div class="two"><label>Бренд<input v-model="ef.brand" required maxlength="60" placeholder="MSI, MikroTik, Pixietech" /></label><label>Модель<input v-model="ef.model" required maxlength="120" /></label></div>
+        <label>Характеристики<input v-model="ef.specs" maxlength="300" placeholder="Порты, объём, для скольких ПК" /></label>
+        <label>Цена поставщика, $<input v-model="ef.price_usd" type="number" min="0" step="any" /></label>
+        <label class="chk"><input v-model="ef.active" type="checkbox" />Доступно в подборе</label>
+        <p class="muted">Новую модель продавец сможет выбрать вместо модели того же типа в готовой сборке.</p>
+        <p v-for="e in ef.errors" :key="e" class="err">{{ e }}</p>
+        <button type="submit" class="button" :disabled="ef.processing">Сохранить</button>
+      </form>
+    </div>
 
     <!-- Item editor drawer -->
     <div v-if="editing || creating" class="scrim" @click.self="close">
@@ -164,6 +221,13 @@ const diff = (h: { before: string | null; after: string | null }) => {
 .i-name { display:flex; flex-direction:column; min-width:0 } .i-name small { color:var(--muted); font-size:12.5px }
 .tags { display:flex; gap:5px; flex-wrap:wrap; margin-top:3px } .tag { font-size:11px; padding:2px 7px; border-radius:6px; background:var(--hover); color:var(--muted) } .tag.ok { background:var(--success-bg); color:var(--success) } .tag.warn { background:var(--warning-bg); color:var(--warning) }
 .i-price { text-align:right; font-variant-numeric:tabular-nums } .grp .button { display:inline-flex; gap:5px; align-items:center; justify-self:end } .grp .button svg { width:14px; height:14px }
+.eq-hint { margin:0; color:var(--muted); font-size:13.5px; max-width:680px } .eq-hint b { color:var(--warning) }
+.eqrow { grid-template-columns:minmax(0,1fr) 130px auto auto !important }
+.price-in { display:flex !important; flex-direction:row !important; align-items:center; gap:4px; border:1px solid var(--border); border-radius:10px; padding:0 10px; background:var(--field); height:36px; transition:border-color .2s, box-shadow .2s }
+.price-in span { color:var(--muted) } .price-in input { border:0 !important; background:none !important; outline:none; width:100%; padding:0 !important; font-variant-numeric:tabular-nums; font-weight:600; box-shadow:none !important; min-height:0 }
+.price-in.empty { border-color:color-mix(in srgb,var(--warning) 45%,transparent); background:var(--warning-bg) }
+.price-in.saved { border-color:var(--success); box-shadow:0 0 0 3px var(--success-bg) }
+.chk.small { font-size:12.5px !important; color:var(--muted) !important }
 .tariffs { display:grid; grid-template-columns:1fr 1fr; gap:14px }
 .tform, .terms, .drawer { display:flex; flex-direction:column; gap:12px }
 .tform label, .terms label, .drawer label { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--muted); font-weight:500 }

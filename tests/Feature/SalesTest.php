@@ -91,4 +91,51 @@ class SalesTest extends TestCase
         $this->assertSame(12087.45, \App\Domain\Sales\Rates::fetch());
         $this->assertSame(12087.45, \App\Domain\Sales\Rates::current()['rate']);
     }
+
+    public function test_equipment_builds_for_club_sizes(): void
+    {
+        $pick = fn (array $p, string $code) => collect($p['lines'])->firstWhere('code', $code)['qty'] ?? 0;
+        $p30 = \App\Domain\Sales\Equipment::preset(28);
+        $this->assertSame(30, $p30['size']);
+        $this->assertSame(1, $p30['servers']);
+        $this->assertSame(1, $pick($p30, 'rt_rb5009'));
+        $this->assertSame(1, $pick($p30, 'sw_pxt_48tx'));
+        $this->assertSame(0, $pick($p30, 'sw_pxt_24fx'));
+        $this->assertSame(2, $pick($p30, 'ram_32'));                                          // 64 GB
+
+        $p100 = \App\Domain\Sales\Equipment::preset(100);
+        $this->assertSame(1, $pick($p100, 'rt_ccr2004'));
+        $this->assertSame(3, $pick($p100, 'sw_pxt_48tx'));                                    // 114 ports
+        $this->assertSame(1, $pick($p100, 'sw_pxt_24fx'));
+        $this->assertSame(4, $pick($p100, 'ram_32'));                                         // 128 GB
+
+        $p200 = \App\Domain\Sales\Equipment::preset(190);
+        $this->assertSame(2, $p200['servers']);
+        $this->assertSame(2, $pick($p200, 'mb_d3051_1g'));
+        $this->assertSame(8, $pick($p200, 'ram_48'));                                         // 2 × 192 GB
+        $this->assertSame(1, $pick($p200, 'rt_ccr2116'));
+        $this->assertSame(5, $pick($p200, 'sw_pxt_48tx'));
+        $this->assertContains(['code' => 'srv_diskless_pc', 'qty' => 140], $p200['works']);
+
+        // Supplier prices: priced lines add up, the rest is «по запросу»; hardware gets no discounts.
+        DB::table('equipment_items')->where('code', 'sw_pxt_48tx')->update(['price_usd' => 900]);
+        DB::table('equipment_items')->where('code', 'rt_rb5009')->update(['price_usd' => 280]);
+        $r = $this->calc(['pcs' => 50, 'tariff' => 'service', 'discount' => 20, 'discount_scope' => 'all',
+            'equipment' => ['size' => 50, 'servers' => 1, 'lines' => [['code' => 'sw_pxt_48tx', 'qty' => 2, 'group' => 'network'], ['code' => 'rt_rb5009', 'qty' => 1, 'group' => 'network'], ['code' => 'nic_x710', 'qty' => 1, 'group' => 'server']]]]);
+        $this->assertSame(2080.0, $r['equipment']['total']);
+        $this->assertSame(1, $r['equipment']['missing']);
+        $this->assertSame('server', $r['equipment']['lines'][0]['group']);
+        $this->assertSame(240.0 + 2080.0, $r['totals']['first']);                             // 300 − 20% + оборудование
+
+        $owner = User::factory()->create(['role' => 'owner']);
+        $id = DB::table('equipment_items')->where('code', 'nic_x710')->value('id');
+        $this->actingAs($owner)->post('/sales/prices/equipment/'.$id, ['kind' => 'nic', 'brand' => 'Intel', 'model' => 'X710-DA2', 'specs' => 'x', 'price_usd' => 210, 'active' => true])->assertRedirect();
+        $this->assertSame(210.0, (float) DB::table('equipment_items')->where('id', $id)->value('price_usd'));
+        $seller = User::factory()->create(['role' => 'sales']);
+        $this->actingAs($seller)->getJson('/sales/equipment/preset?pcs=150')->assertOk()->assertJson(['size' => 150, 'servers' => 2]);
+        $this->actingAs($seller)->post('/sales/prices/equipment/'.$id, ['kind' => 'nic', 'brand' => 'X', 'model' => 'Y', 'price_usd' => 1])->assertForbidden();
+        $this->actingAs($seller)->post('/sales/quotes', ['client_name' => 'Новый клуб', 'pcs' => 50,
+            'equipment' => ['size' => 50, 'lines' => [['code' => 'sw_pxt_48tx', 'qty' => 2, 'group' => 'network']]]])->assertRedirect();
+        $this->assertEquals(1800, json_decode(DB::table('quotes')->value('result'), true)['totals']['equipment']);
+    }
 }

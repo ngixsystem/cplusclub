@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Domain\Sales\{Calculator, PriceCatalog, QuotePdf, Rates};
+use App\Domain\Sales\{Calculator, Equipment, PriceCatalog, QuotePdf, Rates};
 use App\Domain\Telegram\PersonalLink;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -54,13 +54,31 @@ class SalesController extends Controller
         return Inertia::render('Sales/Calculator', [
             'categories' => PriceCatalog::CATEGORIES, 'catalog' => self::catalog(), 'tariffs' => Calculator::tariffs(0),
             'rate' => Rates::current(), 'maxDiscount' => (float) $set['max_discount'], 'subscriberPct' => (float) $set['subscriber_pct'],
+            'equipment' => self::equipmentCatalog(), 'kinds' => Equipment::KINDS, 'groups' => Equipment::GROUPS, 'sizes' => Equipment::SIZES,
             'edit' => $edit,
         ]);
+    }
+
+    private static function equipmentCatalog(): array
+    {
+        return DB::table('equipment_items')->where('active', true)->orderBy('sort')->get()->map(fn ($i) => ['code' => $i->code, 'kind' => $i->kind,
+            'brand' => $i->brand, 'model' => $i->model, 'specs' => $i->specs, 'price_usd' => $i->price_usd !== null && (float) $i->price_usd > 0 ? (float) $i->price_usd : null])->all();
+    }
+
+    /** The ready-made build for N PCs (equipment, installation works, notes). */
+    public function preset(Request $r)
+    {
+        $this->seller($r);
+        $d = $r->validate(['pcs' => 'required|integer|min:1|max:5000']);
+        return response()->json(Equipment::preset((int) $d['pcs']));
     }
 
     private static function rules(): array
     {
         return [
+            'equipment' => 'nullable|array', 'equipment.size' => 'nullable|integer|min:1|max:5000', 'equipment.servers' => 'nullable|integer|min:1|max:20',
+            'equipment.lines' => 'nullable|array|max:100', 'equipment.lines.*.code' => 'required|string|max:40', 'equipment.lines.*.qty' => 'required|integer|min:0|max:10000',
+            'equipment.lines.*.group' => 'nullable|in:server,network,power',
             'pcs' => 'required|integer|min:0|max:5000', 'city' => 'nullable|in:tashkent,region', 'tariff' => 'nullable|string|max:30',
             'lines' => 'nullable|array|max:200', 'lines.*.code' => 'required|string|max:40', 'lines.*.qty' => 'required|numeric|min:0|max:100000',
             'discount' => 'nullable|numeric|min:0|max:100', 'discount_scope' => 'nullable|in:once,all',
@@ -82,9 +100,9 @@ class SalesController extends Controller
         ], ['client_name.required' => 'Укажите название клуба или клиента.']);
         $max = (float) Calculator::settings()['max_discount'];
         abort_if(($d['discount'] ?? 0) > $max, 422, "Скидка больше {$max}% не разрешена.");
-        $input = collect($d)->only(['pcs', 'city', 'tariff', 'lines', 'discount', 'discount_scope'])->all();
+        $input = collect($d)->only(['pcs', 'city', 'tariff', 'lines', 'discount', 'discount_scope', 'equipment'])->all();
         $res = $calc->price($input);
-        abort_if(! $res['lines'] && ! $res['tariff'], 422, 'Добавьте тариф или хотя бы одну услугу.');
+        abort_if(! $res['lines'] && ! $res['tariff'] && ! $res['equipment']['lines'], 422, 'Добавьте тариф, услугу или оборудование.');
         $row = ['client_name' => trim($d['client_name']), 'contact_name' => $d['contact_name'] ?? null, 'phone' => $d['phone'] ?? null,
             'city' => $res['city'], 'pcs' => $res['pcs'], 'tariff_code' => $res['tariff']['code'] ?? null, 'discount_pct' => $res['discount'],
             'discount_scope' => $res['discount_scope'], 'comment' => $d['comment'] ?? null,
@@ -224,6 +242,9 @@ class SalesController extends Controller
             'tariffs' => DB::table('sales_tariffs')->orderBy('sort')->get()->map(fn ($t) => ['id' => $t->id, 'code' => $t->code, 'name' => $t->name, 'base_usd' => (float) $t->base_usd,
                 'per_pc_usd' => (float) $t->per_pc_usd, 'features' => json_decode($t->features, true), 'active' => (bool) $t->active]),
             'settings' => Calculator::settings(), 'rate' => Rates::current(),
+            'equipment' => DB::table('equipment_items')->orderBy('sort')->get()->map(fn ($i) => ['id' => $i->id, 'code' => $i->code, 'kind' => $i->kind, 'brand' => $i->brand,
+                'model' => $i->model, 'specs' => $i->specs, 'price_usd' => $i->price_usd !== null ? (float) $i->price_usd : null, 'active' => (bool) $i->active]),
+            'kinds' => Equipment::KINDS,
             'history' => DB::table('price_changes')->leftJoin('users', 'users.id', '=', 'price_changes.user_id')->orderByDesc('price_changes.id')->limit(30)
                 ->get(['price_changes.subject', 'price_changes.before', 'price_changes.after', 'price_changes.created_at', 'users.name']),
         ]);
@@ -253,6 +274,26 @@ class SalesController extends Controller
             'before' => $before ? json_encode(['price_usd' => $before->price_usd, 'price_uzs' => $before->price_uzs, 'active' => $before->active], JSON_UNESCAPED_UNICODE) : null,
             'after' => json_encode(['price_usd' => $d['price_usd'], 'price_uzs' => $d['price_uzs'], 'active' => $d['active'] ?? true], JSON_UNESCAPED_UNICODE)]);
         return back()->with('success', 'Прайс сохранён. Уже выданные КП не меняются.');
+    }
+
+    public function saveEquipment(Request $r, ?int $id = null)
+    {
+        $u = $this->owner($r);
+        $d = $r->validate(['kind' => 'required|in:'.implode(',', array_keys(Equipment::KINDS)), 'brand' => 'required|string|max:60', 'model' => 'required|string|max:120',
+            'specs' => 'nullable|string|max:300', 'price_usd' => 'nullable|numeric|min:0|max:1000000', 'active' => 'boolean']);
+        $before = $id ? DB::table('equipment_items')->where('id', $id)->first() : null;
+        if ($id) {
+            abort_unless($before, 404);
+            DB::table('equipment_items')->where('id', $id)->update($d + ['updated_at' => now()]);
+        } else {
+            DB::table('equipment_items')->insert($d + ['code' => 'eq_'.Str::lower(Str::random(8)), 'sort' => (int) DB::table('equipment_items')->where('kind', $d['kind'])->max('sort') + 5,
+                'created_at' => now(), 'updated_at' => now()]);
+        }
+        if (! $before || (string) $before->price_usd !== (string) ($d['price_usd'] ?? null) || ! $before->active !== ! ($d['active'] ?? true)) {
+            DB::table('price_changes')->insert(['user_id' => $u->id, 'subject' => 'Оборудование: '.mb_substr($d['brand'].' '.$d['model'], 0, 45),
+                'before' => $before ? json_encode(['price_usd' => $before->price_usd]) : null, 'after' => json_encode(['price_usd' => $d['price_usd'] ?? null])]);
+        }
+        return back()->with('success', 'Оборудование сохранено.');
     }
 
     public function saveTariff(Request $r, int $id)

@@ -105,9 +105,28 @@ td small { display: block; color: #71717a; font-size: 8pt }
     </table>
   @endif
 
+  @php $eq = $r['equipment'] ?? null; $eqTitles = ['server' => 'Сервер', 'network' => 'Сеть', 'power' => 'Стойка и питание']; @endphp
+  @if($eq && count($eq['lines']))
+    <h2>Оборудование @if($eq['size'])<span style="font-weight:500;color:#71717a;font-size:10.5pt">· сборка на {{ $eq['size'] }} ПК</span>@endif</h2>
+    <table>
+      <thead><tr><th>Модель</th><th class="n">Кол-во</th><th class="n">Цена</th><th class="n">Сумма</th></tr></thead>
+      <tbody>
+      @foreach(collect($eq['lines'])->groupBy('group') as $g => $lines)
+        <tr><td colspan="4"><h3>{{ $eqTitles[$g] ?? $g }}@if($g === 'server' && ($eq['servers'] ?? 1) > 1) × {{ $eq['servers'] }}@endif</h3></td></tr>
+        @foreach($lines as $l)
+          <tr><td>{{ $l['brand'] !== '—' ? $l['brand'].' ' : '' }}{{ $l['model'] }}@if($l['specs'])<small>{{ $l['specs'] }}</small>@endif</td>
+            <td class="n">{{ $l['qty'] }} шт</td><td class="n">{{ $l['unit_price'] ? F::usd($l['unit_price']) : '—' }}</td>
+            <td class="n">{!! $l['sum_usd'] !== null ? e(F::usd($l['sum_usd'])) : '<span style="color:#b45309">по запросу</span>' !!}</td></tr>
+        @endforeach
+      @endforeach
+      </tbody>
+    </table>
+  @endif
+
   <div class="totals">
     @if($r['tariff'])<div><small>Каждый месяц</small><b>{{ F::usd($t['monthly']) }}</b><span>≈ {{ F::uzs($t['monthly_uzs']) }}</span></div>@endif
-    @if(count($r['lines']))<div><small>Разово{{ $t['has_from'] ? ', от' : '' }}</small><b>{{ F::usd($t['once']) }}</b><span>≈ {{ F::uzs($t['once_uzs']) }}</span></div>@endif
+    @if($eq && count($eq['lines']))<div><small>Оборудование</small><b>{{ F::usd($t['equipment'] ?? 0) }}</b><span>≈ {{ F::uzs($t['equipment_uzs'] ?? 0) }}@if(($t['equipment_missing'] ?? 0) > 0) · {{ $t['equipment_missing'] }} поз. по запросу@endif</span></div>@endif
+    @if(count($r['lines']))<div><small>Работы{{ $t['has_from'] ? ', от' : '' }}</small><b>{{ F::usd($t['once']) }}</b><span>≈ {{ F::uzs($t['once_uzs']) }}</span></div>@endif
     <div class="main"><small>Первый платёж</small><b>{{ F::usd($t['first']) }}</b><span>≈ {{ F::uzs($t['first_uzs']) }}</span></div>
   </div>
   @if($t['saved'] > 0)<div class="saved">Ваша выгода по этому предложению: {{ F::usd($t['saved']) }}</div>@endif

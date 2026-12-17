@@ -16,6 +16,17 @@ const groups = computed(() => {
   }
   return out;
 });
+const eq = computed(() => r.value.equipment ?? null);
+const eqGroups = computed(() => {
+  const titles: Record<string, string> = { server: 'Сервер', network: 'Сеть', power: 'Стойка и питание' };
+  const out: { key: string; title: string; lines: NonNullable<Quote['result']['equipment']>['lines'] }[] = [];
+  for (const l of eq.value?.lines ?? []) {
+    let g = out.find(x => x.key === l.group);
+    if (!g) { g = { key: l.group, title: titles[l.group] ?? l.group, lines: [] }; out.push(g); }
+    g.lines.push(l);
+  }
+  return out;
+});
 const price = (l: Quote['result']['lines'][number]) => (l.from ? 'от ' : '') + (l.currency === 'uzs' ? uzs(l.unit_price) : usd(l.unit_price));
 const d = (s: string) => new Date(s).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 </script>
@@ -52,9 +63,22 @@ const d = (s: string) => new Date(s).toLocaleDateString('ru-RU', { day: 'numeric
       <div v-if="t.once_seller_off" class="s-line off"><div class="sl-name">Скидка {{ r.discount }}%</div><div></div><div class="sl-sum">−{{ usd(t.once_seller_off) }}</div></div>
     </section>
 
+    <section v-if="eq && eq.lines.length" class="s-works">
+      <h2>Оборудование<template v-if="eq.size"> · сборка на {{ eq.size }} ПК</template></h2>
+      <div v-for="g in eqGroups" :key="g.key" class="s-grp">
+        <h3>{{ g.title }}<template v-if="g.key === 'server' && (eq.servers ?? 1) > 1"> × {{ eq.servers }}</template></h3>
+        <div v-for="l in g.lines" :key="g.key + l.code" class="s-line">
+          <div class="sl-name">{{ l.brand !== '—' ? l.brand + ' ' : '' }}{{ l.model }}<small v-if="l.specs">{{ l.specs }}</small></div>
+          <div class="sl-qty">{{ l.qty }} шт<template v-if="l.unit_price"> × {{ usd(l.unit_price) }}</template></div>
+          <div class="sl-sum"><template v-if="l.sum_usd !== null">{{ usd(l.sum_usd) }}</template><span v-else class="ask">по запросу</span></div>
+        </div>
+      </div>
+    </section>
+
     <section class="s-totals">
       <div v-if="r.tariff"><span>Каждый месяц</span><b>{{ usd(t.monthly) }}</b><small>≈ {{ uzs(t.monthly_uzs) }}</small></div>
-      <div v-if="r.lines.length"><span>Разово{{ t.has_from ? ', от' : '' }}</span><b>{{ usd(t.once) }}</b><small>≈ {{ uzs(t.once_uzs) }}</small></div>
+      <div v-if="eq && eq.lines.length"><span>Оборудование</span><b>{{ usd(t.equipment ?? 0) }}</b><small>≈ {{ uzs(t.equipment_uzs ?? 0) }}<template v-if="t.equipment_missing"> · {{ t.equipment_missing }} поз. по запросу</template></small></div>
+      <div v-if="r.lines.length"><span>Работы{{ t.has_from ? ', от' : '' }}</span><b>{{ usd(t.once) }}</b><small>≈ {{ uzs(t.once_uzs) }}</small></div>
       <div class="first"><span>Первый платёж</span><b>{{ usd(t.first) }}</b><small>≈ {{ uzs(t.first_uzs) }}</small></div>
     </section>
     <p v-if="t.saved > 0" class="s-saved"><Sparkles aria-hidden="true" />Ваша выгода по предложению — {{ usd(t.saved) }}</p>
@@ -81,6 +105,7 @@ const d = (s: string) => new Date(s).toLocaleDateString('ru-RU', { day: 'numeric
 .s-line { display:grid; grid-template-columns:minmax(0,1fr) auto 110px; gap:14px; padding:9px 0; border-bottom:1px solid var(--border); font-size:14px; align-items:baseline }
 .sl-name small { display:block; font-size:12px; color:var(--muted) } .sl-qty { color:var(--muted); font-size:13px; white-space:nowrap; font-variant-numeric:tabular-nums }
 .sl-sum { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap } .sl-sum s { color:var(--subtle); font-weight:400; margin-right:6px }
+.ask { color:var(--warning); font-weight:500; font-size:12.5px }
 .s-line.off { color:var(--success); border-bottom:0 }
 .s-totals { display:flex; gap:12px; padding:20px 28px 0; flex-wrap:wrap }
 .s-totals div { flex:1; min-width:170px; padding:14px 16px; border-radius:14px; background:var(--hover); display:flex; flex-direction:column }

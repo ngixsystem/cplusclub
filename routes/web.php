@@ -23,6 +23,9 @@ Route::get('/q/{token}/pdf', [\App\Http\Controllers\SalesController::class, 'pub
 Route::post('/q/{token}/answer', [\App\Http\Controllers\SalesController::class, 'publicAnswer'])->middleware('throttle:5,1');
 Route::middleware('auth')->group(function () {
     Route::get('/sales', [\App\Http\Controllers\SalesController::class, 'index']);
+    Route::get('/sales/equipment/preset', [\App\Http\Controllers\SalesController::class, 'preset'])->middleware('throttle:120,1');
+    Route::post('/sales/prices/equipment', [\App\Http\Controllers\SalesController::class, 'saveEquipment']);
+    Route::post('/sales/prices/equipment/{id}', [\App\Http\Controllers\SalesController::class, 'saveEquipment'])->whereNumber('id');
     Route::post('/sales/preview', [\App\Http\Controllers\SalesController::class, 'preview'])->middleware('throttle:240,1');
     Route::post('/sales/quotes', [\App\Http\Controllers\SalesController::class, 'store'])->middleware('throttle:30,1');
     Route::get('/sales/quotes', [\App\Http\Controllers\SalesController::class, 'quotes']);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import { Car, Check, ChevronDown, Cpu, FileText, LayoutGrid, ListChecks, Minus, Network, Package, Plus, RefreshCw, Search, Server, ShieldCheck, Sparkles, Wrench, X } from 'lucide-vue-next';
+import { Car, Check, ChevronDown, HardDrive, Info, Cpu, FileText, LayoutGrid, ListChecks, Minus, Network, Package, Plus, RefreshCw, Search, Server, ShieldCheck, Sparkles, Wrench, X } from 'lucide-vue-next';
 import Shell from '../../Layouts/Shell.vue';
 
 type Item = { code: string; category: string; name: string; unit: string; price_usd: number | null; price_uzs: number | null; from: boolean;
@@ -9,10 +9,14 @@ type Item = { code: string; category: string; name: string; unit: string; price_
 type Tariff = { code: string; name: string; base_usd: number; per_pc_usd: number; features: string[] };
 type Line = { code: string; category: string; name: string; unit: string; qty: number; currency: 'usd' | 'uzs'; unit_price: number; list_usd: number; sum_usd: number; sum_uzs: number;
   sub_off: number; free: string | null; notes: string[]; from: boolean };
-type Result = { rate: number; pcs: number; tariff: (Tariff & { features: string[] }) | null; discount: number; discount_scope: string; subscriber_pct: number; lines: Line[];
-  totals: { monthly_list: number; monthly_off: number; monthly: number; monthly_uzs: number; once_list: number; once_benefits: number; once_seller_off: number; once: number; once_uzs: number; first: number; first_uzs: number; saved: number; has_from: boolean } };
+type EqItem = { code: string; kind: string; brand: string; model: string; specs: string | null; price_usd: number | null };
+type EqLine = { code: string; qty: number; group: 'server' | 'network' | 'power' };
+type EqPriced = EqLine & { kind: string; brand: string; model: string; specs: string | null; unit_price: number | null; sum_usd: number | null; sum_uzs: number | null };
+type Preset = { size: number; pcs: number; servers: number; ports: number; lines: EqLine[]; works: { code: string; qty: number }[]; notes: string[] };
+type Result = { equipment: { lines: EqPriced[]; total: number; total_uzs: number; missing: number; size: number | null; servers: number | null }; rate: number; pcs: number; tariff: (Tariff & { features: string[] }) | null; discount: number; discount_scope: string; subscriber_pct: number; lines: Line[];
+  totals: { equipment: number; equipment_uzs: number; equipment_missing: number; monthly_list: number; monthly_off: number; monthly: number; monthly_uzs: number; once_list: number; once_benefits: number; once_seller_off: number; once: number; once_uzs: number; first: number; first_uzs: number; saved: number; has_from: boolean } };
 const props = defineProps<{ categories: Record<string, string>; catalog: Item[]; tariffs: Tariff[]; rate: { rate: number; date: string; source: string };
-  maxDiscount: number; subscriberPct: number; edit: (Record<string, any> & { id: number; number: string }) | null }>();
+  maxDiscount: number; subscriberPct: number; equipment: EqItem[]; kinds: Record<string, string>; groups: Record<string, string>; sizes: number[]; edit: (Record<string, any> & { id: number; number: string }) | null }>();
 
 /* ---------- state ---------- */
 const e = props.edit;
@@ -24,6 +28,29 @@ const qty = reactive<Record<string, number>>(Object.fromEntries((e?.lines ?? [])
 const discount = ref<number>(Number(e?.discount ?? 0));
 const scope = ref<'once' | 'all'>(e?.discount_scope ?? 'once');
 const showComment = ref(!!client.comment);
+
+/* ---------- equipment (server & network build) ---------- */
+const eq = reactive<{ on: boolean; size: number | null; servers: number; lines: EqLine[]; works: { code: string; qty: number }[]; notes: string[]; ports: number; worksAdded: boolean; loading: boolean }>({
+  on: !!e?.equipment?.lines?.length, size: e?.equipment?.size ?? null, servers: e?.equipment?.servers ?? 1, lines: (e?.equipment?.lines ?? []).map((l: EqLine) => ({ ...l })),
+  works: [], notes: [], ports: 0, worksAdded: false, loading: false });
+const eqItem = (code: string) => props.equipment.find(i => i.code === code);
+const sameKind = (code: string) => { const k = eqItem(code)?.kind; return props.equipment.filter(i => i.kind === k); };
+async function loadPreset(n: number) {
+  if (eq.on && eq.lines.length && eq.size !== n && !confirm('Заменить текущую сборку на готовую под ' + n + ' ПК? Ваши замены сбросятся.')) return;
+  eq.loading = true;
+  try {
+    const r = await fetch('/sales/equipment/preset?pcs=' + n, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+    const p: Preset = await r.json();
+    Object.assign(eq, { on: true, size: p.size, servers: p.servers, lines: p.lines.map(l => ({ ...l })), works: p.works, notes: p.notes, ports: p.ports, worksAdded: false });
+  } finally { eq.loading = false; }
+}
+const sizeFor = computed(() => props.sizes.find(s => s >= (pcs.value || 0)) ?? props.sizes[props.sizes.length - 1]);
+function swap(l: EqLine, code: string) { l.code = code; }
+function eqQty(l: EqLine, v: number) { l.qty = Math.max(0, Math.min(10000, Math.round(v || 0))); if (!l.qty) eq.lines.splice(eq.lines.indexOf(l), 1); }
+function addWorks() { for (const w of eq.works) setQty(w.code, Math.max(qty[w.code] ?? 0, w.qty)); eq.worksAdded = true; }
+function dropEquipment() { if (confirm('Убрать оборудование из расчёта?')) Object.assign(eq, { on: false, size: null, lines: [], works: [], notes: [], worksAdded: false }); }
+const eqGroups = computed(() => Object.entries(props.groups).map(([k, title]) => ({ key: k, title, lines: eq.lines.filter(l => l.group === k) })).filter(g => g.lines.length));
+const priced = (l: EqLine) => result.value?.equipment.lines.find(x => x.code === l.code && x.group === l.group);
 
 /* ---------- formatting ---------- */
 const usd = (v: number) => '$' + v.toLocaleString('ru-RU', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
@@ -77,7 +104,8 @@ const failed = ref(false);
 let seq = 0, timer: number | undefined;
 const payload = () => ({ pcs: Math.max(0, Math.round(pcs.value || 0)), city: city.value, tariff: tariff.value,
   lines: Object.entries(qty).filter(([, v]) => v > 0).map(([code, v]) => ({ code, qty: v })),
-  discount: Math.min(props.maxDiscount, Math.max(0, discount.value || 0)), discount_scope: scope.value });
+  discount: Math.min(props.maxDiscount, Math.max(0, discount.value || 0)), discount_scope: scope.value,
+  equipment: eq.on && eq.lines.length ? { size: eq.size, servers: eq.servers, lines: eq.lines.map(l => ({ code: l.code, qty: l.qty, group: l.group })) } : null });
 const xsrf = () => decodeURIComponent((document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] ?? '');
 async function recalc() {
   const my = ++seq; loading.value = true;
@@ -89,7 +117,7 @@ async function recalc() {
     if (my === seq) { result.value = d; failed.value = false; }
   } catch { if (my === seq) failed.value = true; } finally { if (my === seq) loading.value = false; }
 }
-watch([pcs, city, tariff, discount, scope, () => ({ ...qty })], () => { clearTimeout(timer); timer = window.setTimeout(recalc, 140); }, { deep: true });
+watch([pcs, city, tariff, discount, scope, () => ({ ...qty }), () => JSON.stringify(eq.on ? eq.lines : [])], () => { clearTimeout(timer); timer = window.setTimeout(recalc, 140); }, { deep: true });
 onMounted(recalc);
 
 const t = computed(() => result.value?.totals);
@@ -103,7 +131,7 @@ const sheet = ref(false);
 function save() {
   errors.value = {};
   if (!client.client_name.trim()) { errors.value.client_name = 'Укажите название клуба или клиента.'; sheet.value = false; nameInput.value?.focus(); nameInput.value?.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
-  if (!tariff.value && !selectedCount.value) { errors.value.form = 'Выберите тариф или добавьте хотя бы одну услугу.'; return; }
+  if (!tariff.value && !selectedCount.value && !(eq.on && eq.lines.length)) { errors.value.form = 'Выберите тариф, услугу или оборудование.'; return; }
   router.post('/sales/quotes', { ...payload(), ...client, comment: showComment.value ? client.comment : null, quote_id: e?.id ?? null }, {
     onStart: () => { saving.value = true; }, onFinish: () => { saving.value = false; },
     onError: (err) => { errors.value = err as Record<string, string>; },
@@ -111,7 +139,7 @@ function save() {
 }
 function reset() {
   if (!confirm('Очистить калькулятор?')) return;
-  Object.keys(qty).forEach(k => delete qty[k]); discount.value = 0; scope.value = 'once'; tariff.value = 'service';
+  Object.keys(qty).forEach(k => delete qty[k]); Object.assign(eq, { on: false, size: null, lines: [], works: [], notes: [], worksAdded: false }); discount.value = 0; scope.value = 'once'; tariff.value = 'service';
   Object.assign(client, { client_name: '', contact_name: '', phone: '', comment: '' }); pcs.value = 30; city.value = 'tashkent';
 }
 </script>
@@ -227,6 +255,52 @@ function reset() {
             </div>
           </div>
         </section>
+        <!-- 4. Equipment -->
+        <section class="card eq-card">
+          <h2><span class="num">4</span>Серверное и сетевое оборудование<span v-if="eq.on && eq.servers" class="pill dark">{{ eq.servers }} {{ eq.servers > 1 ? 'сервера' : 'сервер' }}</span></h2>
+          <div v-if="!eq.on" class="eq-empty">
+            <div class="eq-hero"><HardDrive aria-hidden="true" /><div><b>Подберём оборудование под клуб</b><p>Сервер на MSI D3051 для CCBoot / iCafeCloud, коммутаторы Pixietech, роутер MikroTik, стойку и ИБП — готовой сборкой, которую можно поменять.</p></div></div>
+            <div class="eq-sizes">
+              <button v-for="n in sizes" :key="n" type="button" class="size" :class="{ reco: n === sizeFor }" :disabled="eq.loading" @click="loadPreset(n)"><b>{{ n }}</b><span>ПК</span><em v-if="n === sizeFor">для {{ pcs }} ПК</em></button>
+            </div>
+          </div>
+          <template v-else>
+            <div class="eq-top">
+              <div class="seg">
+                <button v-for="n in sizes" :key="n" type="button" :class="{ on: eq.size === n }" :disabled="eq.loading" @click="loadPreset(n)">{{ n }} ПК</button>
+              </div>
+              <button type="button" class="link muted" @click="dropEquipment">Убрать оборудование</button>
+            </div>
+            <ul v-if="eq.notes.length" class="eq-notes"><li v-for="n in eq.notes" :key="n"><Info aria-hidden="true" />{{ n }}</li></ul>
+            <div v-for="g in eqGroups" :key="g.key" class="eq-grp">
+              <h3>{{ g.title }}<template v-if="g.key === 'server' && eq.servers > 1"> × {{ eq.servers }} <small>(количество — на все серверы)</small></template></h3>
+              <ul>
+                <li v-for="l in g.lines" :key="g.key + l.code" class="eq-line">
+                  <div class="eq-main">
+                    <small class="kind">{{ kinds[eqItem(l.code)?.kind ?? ''] ?? '' }}</small>
+                    <label class="swap" :title="'Заменить: ' + (eqItem(l.code)?.model ?? '')">
+                      <select :value="l.code" :aria-label="'Модель: ' + (kinds[eqItem(l.code)?.kind ?? ''] ?? '')" @change="swap(l, ($event.target as HTMLSelectElement).value)">
+                        <option v-for="o in sameKind(l.code)" :key="o.code" :value="o.code">{{ o.brand !== '—' ? o.brand + ' ' : '' }}{{ o.model }}</option>
+                      </select><ChevronDown aria-hidden="true" />
+                    </label>
+                    <small v-if="eqItem(l.code)?.specs" class="specs">{{ eqItem(l.code)?.specs }}</small>
+                  </div>
+                  <div class="eq-price"><b v-if="priced(l)?.unit_price">{{ usd(priced(l)!.unit_price!) }}</b><span v-else class="ask">цена по запросу</span><small v-if="priced(l)?.sum_usd && l.qty > 1">= {{ usd(priced(l)!.sum_usd!) }}</small></div>
+                  <div class="stepper sm">
+                    <button type="button" aria-label="Меньше" @click="eqQty(l, l.qty - 1)"><Minus aria-hidden="true" /></button>
+                    <input :value="l.qty" type="number" min="0" inputmode="numeric" :aria-label="'Количество'" @change="eqQty(l, Number(($event.target as HTMLInputElement).value))" />
+                    <button type="button" aria-label="Больше" @click="eqQty(l, l.qty + 1)"><Plus aria-hidden="true" /></button>
+                  </div>
+                </li>
+              </ul>
+            </div>
+            <div class="eq-foot">
+              <button v-if="eq.works.length && !eq.worksAdded" type="button" class="add" @click="addWorks"><Plus aria-hidden="true" />Добавить монтаж и настройку в работы</button>
+              <span v-else-if="eq.worksAdded" class="ok"><Check aria-hidden="true" />Монтаж и настройка добавлены в «Разовые работы»</span>
+              <span class="eq-total">Оборудование: <b>{{ result ? usd(result.equipment.total) : '—' }}</b><small v-if="result?.equipment.missing">+ {{ result.equipment.missing }} поз. по запросу</small></span>
+            </div>
+          </template>
+        </section>
       </div>
 
       <!-- Summary -->
@@ -253,7 +327,11 @@ function reset() {
               <div v-else-if="t.once_benefits" class="sline off"><span>Бесплатные позиции</span><b>−{{ usd(t.once_benefits) }}</b></div>
               <div v-if="t.once_seller_off" class="sline off"><span>Скидка {{ result.discount }}%</span><b>−{{ usd(t.once_seller_off) }}</b></div>
             </div>
-            <p v-if="!result.tariff && !result.lines.length" class="hint">Выберите тариф или добавьте услуги — итог появится здесь.</p>
+            <div v-if="result.equipment.lines.length" class="block">
+              <div class="b-title">Оборудование</div>
+              <div class="sline"><span>{{ result.equipment.lines.length }} позиций<small v-if="result.equipment.missing">{{ result.equipment.missing }} — цена по запросу</small></span><b>{{ usd(result.equipment.total) }}</b></div>
+            </div>
+            <p v-if="!result.tariff && !result.lines.length && !result.equipment.lines.length" class="hint">Выберите тариф или добавьте услуги — итог появится здесь.</p>
 
             <div class="discount">
               <div class="d-top"><span>Скидка клиенту</span><span class="d-val"><input v-model.number="discount" type="number" min="0" :max="maxDiscount" step="1" aria-label="Скидка, %" />%</span></div>
@@ -264,6 +342,7 @@ function reset() {
             <div class="totals">
               <div v-if="result.tariff" class="tot"><span>Каждый месяц</span><b>{{ usd(t.monthly) }}</b><small>≈ {{ uzs(t.monthly_uzs) }}</small></div>
               <div v-if="result.lines.length" class="tot"><span>Разово{{ t.has_from ? ', от' : '' }}</span><b>{{ usd(t.once) }}</b><small>≈ {{ uzs(t.once_uzs) }}</small></div>
+              <div v-if="result.equipment.lines.length" class="tot"><span>Оборудование{{ t.equipment_missing ? ', без поз. по запросу' : '' }}</span><b>{{ usd(t.equipment) }}</b><small>≈ {{ uzs(t.equipment_uzs) }}</small></div>
               <div class="tot first"><span>Первый платёж</span><b>{{ usd(t.first) }}</b><small>≈ {{ uzs(t.first_uzs) }}</small></div>
             </div>
             <p v-if="t.saved > 0" class="saved"><Sparkles aria-hidden="true" />Выгода клиента {{ usd(t.saved) }}<template v-if="freeLines.length"> · бесплатно: {{ freeLines.length }}</template></p>
@@ -412,6 +491,34 @@ function reset() {
 .save:hover { filter:brightness(.96) } .save:active { transform:scale(.98) } .save:disabled { opacity:.6 } .save svg { width:18px; height:18px }
 .err { color:var(--error); font-size:12.5px; margin:0 }
 .mbar, .scrim { display:none }
+.pill.dark { background:#09090b; color:#c2f603; width:auto; padding:0 9px }
+.eq-empty { display:flex; flex-direction:column; gap:14px }
+.eq-hero { display:flex; gap:14px; align-items:flex-start; padding:16px; border-radius:14px; background:linear-gradient(135deg, rgba(194,246,3,.12), rgba(194,246,3,.02)); border:1px dashed #9bc400 }
+.eq-hero svg { width:28px; height:28px; color:#86ae00; flex:none } .eq-hero p { margin:4px 0 0; color:var(--muted); font-size:13.5px; line-height:1.45 }
+.eq-sizes { display:grid; grid-template-columns:repeat(5,1fr); gap:10px }
+.size { position:relative; flex-direction:column; gap:0; min-height:86px; padding:12px 8px; border-radius:14px; background:var(--surface); color:var(--text); border:1.5px solid var(--border); white-space:normal }
+.size:hover { border-color:#9bc400; opacity:1 } .size b { font-size:26px; letter-spacing:-.02em; line-height:1 } .size span { font-size:12.5px; color:var(--muted) }
+.size em { position:absolute; top:-10px; font-style:normal; font-size:11px; font-weight:700; background:#c2f603; color:#09090b; padding:2px 8px; border-radius:20px }
+.size.reco { border-color:#9bc400; box-shadow:0 0 0 4px rgba(194,246,3,.18) }
+.eq-top { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap }
+.eq-top .seg { max-width:100%; overflow-x:auto; scrollbar-width:none; flex-wrap:nowrap } .eq-top .seg::-webkit-scrollbar { display:none } .eq-top .seg button { flex:none }
+.eq-notes { list-style:none; margin:12px 0 0; padding:10px 12px; border-radius:12px; background:var(--hover); display:flex; flex-direction:column; gap:5px }
+.eq-notes li { display:flex; gap:7px; font-size:13px; color:var(--muted) } .eq-notes svg { width:15px; height:15px; flex:none; margin-top:2px; color:#86ae00 }
+.eq-grp h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:16px 0 6px } .eq-grp h3 small { text-transform:none; letter-spacing:0; font-weight:400 }
+.eq-grp ul { list-style:none; margin:0; padding:0; border:1px solid var(--border); border-radius:12px; overflow:hidden }
+.eq-line { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:14px; align-items:center; padding:10px 14px; border-top:1px solid var(--border) } .eq-line:first-child { border-top:0 }
+.eq-main { display:flex; flex-direction:column; gap:1px; min-width:0 } .kind { color:var(--subtle); font-size:11.5px; text-transform:uppercase; letter-spacing:.04em }
+.swap { position:relative; display:inline-flex; align-items:center; max-width:100% }
+.swap select { width:auto !important; min-height:0; appearance:none; -webkit-appearance:none; font:inherit; font-size:14.5px; font-weight:600; color:var(--text); background:transparent; border:1px dashed transparent; border-radius:8px; padding:2px 26px 2px 6px; margin-left:-6px; cursor:pointer; max-width:100%; text-overflow:ellipsis }
+.swap select:hover, .swap select:focus { border-color:var(--border-strong); background:var(--hover); outline:none }
+.swap svg { position:absolute; right:6px; width:15px; height:15px; color:var(--muted); pointer-events:none }
+.specs { color:var(--muted); font-size:12.5px; line-height:1.35 }
+.eq-price { display:flex; flex-direction:column; align-items:flex-end; white-space:nowrap; font-variant-numeric:tabular-nums } .eq-price small { color:var(--muted); font-size:12px }
+.ask { font-size:12.5px; color:var(--warning); background:var(--warning-bg); padding:2px 8px; border-radius:6px }
+.stepper.sm button { width:28px; height:30px } .stepper.sm input { width:40px; height:30px }
+.eq-foot { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-top:14px }
+.eq-foot .ok { display:inline-flex; gap:6px; align-items:center; color:var(--success); font-size:13.5px } .eq-foot .ok svg { width:16px; height:16px }
+.eq-total { font-size:14px; color:var(--muted) } .eq-total b { color:var(--text); font-size:18px; font-variant-numeric:tabular-nums } .eq-total small { margin-left:6px; color:var(--warning) }
 
 @media (max-width:1360px) {
   .svc-layout { grid-template-columns:1fr; gap:12px }
@@ -434,6 +541,7 @@ function reset() {
   .steps { padding-bottom:90px }
 }
 @media (max-width:700px) {
+  .eq-sizes { grid-template-columns:repeat(3,1fr) } .eq-line { grid-template-columns:1fr auto; } .eq-main { grid-column:1 / -1 }
   .grid { grid-template-columns:1fr } .tariffs { grid-template-columns:1fr }
   .svc { grid-template-columns:1fr auto; grid-template-areas:'main main' 'price qty' } .svc-price { justify-content:flex-start; align-self:center } .svc-qty { flex-direction:row; align-items:center; align-self:center }
   .card { padding:16px } .chips { margin-left:0 }
