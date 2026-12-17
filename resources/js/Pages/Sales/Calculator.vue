@@ -47,6 +47,11 @@ async function loadPreset(n: number) {
 const sizeFor = computed(() => props.sizes.find(s => s >= (pcs.value || 0)) ?? props.sizes[props.sizes.length - 1]);
 function swap(l: EqLine, code: string) { l.code = code; }
 function eqQty(l: EqLine, v: number) { l.qty = Math.max(0, Math.min(10000, Math.round(v || 0))); if (!l.qty) eq.lines.splice(eq.lines.indexOf(l), 1); }
+function setServers(n: number) {
+  const k = n / (eq.servers || 1);
+  for (const l of eq.lines) if (l.group === 'server') l.qty = Math.max(1, Math.round(l.qty * k));
+  eq.servers = n;
+}
 function addWorks() { for (const w of eq.works) setQty(w.code, Math.max(qty[w.code] ?? 0, w.qty)); eq.worksAdded = true; }
 function dropEquipment() { if (confirm('Убрать оборудование из расчёта?')) Object.assign(eq, { on: false, size: null, lines: [], works: [], notes: [], worksAdded: false }); }
 const eqGroups = computed(() => Object.entries(props.groups).map(([k, title]) => ({ key: k, title, lines: eq.lines.filter(l => l.group === k) })).filter(g => g.lines.length));
@@ -259,7 +264,7 @@ function reset() {
         <section class="card eq-card">
           <h2><span class="num">4</span>Серверное и сетевое оборудование<span v-if="eq.on && eq.servers" class="pill dark">{{ eq.servers }} {{ eq.servers > 1 ? 'сервера' : 'сервер' }}</span></h2>
           <div v-if="!eq.on" class="eq-empty">
-            <div class="eq-hero"><HardDrive aria-hidden="true" /><div><b>Подберём оборудование под клуб</b><p>Сервер на игровых комплектующих (MSI Z890, Intel Core Ultra, DDR5) для CCBoot / iCafeCloud, коммутаторы Pixietech, роутер MikroTik, стойку и ИБП — готовой сборкой, которую можно поменять.</p></div></div>
+            <div class="eq-hero"><HardDrive aria-hidden="true" /><div><b>Подберём оборудование под клуб</b><p>Сервер по рекомендациям CCBoot на игровых комплектующих (MSI Z890, Intel Core Ultra, DDR5), коммутаторы Pixietech, роутер MikroTik, стойку и ИБП — готовой сборкой, которую можно поменять.</p></div></div>
             <div class="eq-sizes">
               <button v-for="n in sizes" :key="n" type="button" class="size" :class="{ reco: n === sizeFor }" :disabled="eq.loading" @click="loadPreset(n)"><b>{{ n }}</b><span>ПК</span><em v-if="n === sizeFor">для {{ pcs }} ПК</em></button>
             </div>
@@ -269,7 +274,10 @@ function reset() {
               <div class="seg">
                 <button v-for="n in sizes" :key="n" type="button" :class="{ on: eq.size === n }" :disabled="eq.loading" @click="loadPreset(n)">{{ n }} ПК</button>
               </div>
-              <button type="button" class="link muted" @click="dropEquipment">Убрать оборудование</button>
+              <div class="eq-right">
+                <label class="srv-toggle"><input type="checkbox" :checked="eq.servers > 1" @change="setServers(($event.target as HTMLInputElement).checked ? 2 : 1)" /> Резервный сервер</label>
+                <button type="button" class="link muted" @click="dropEquipment">Убрать оборудование</button>
+              </div>
             </div>
             <ul v-if="eq.notes.length" class="eq-notes"><li v-for="n in eq.notes" :key="n"><Info aria-hidden="true" />{{ n }}</li></ul>
             <div v-for="g in eqGroups" :key="g.key" class="eq-grp">
@@ -501,6 +509,8 @@ function reset() {
 .size em { position:absolute; top:-10px; font-style:normal; font-size:11px; font-weight:700; background:#c2f603; color:#09090b; padding:2px 8px; border-radius:20px }
 .size.reco { border-color:#9bc400; box-shadow:0 0 0 4px rgba(194,246,3,.18) }
 .eq-top { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap }
+.eq-right { display:flex; align-items:center; gap:16px; flex-wrap:wrap }
+.srv-toggle { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--muted, #9a9a9a); cursor:pointer } .srv-toggle input { width:16px !important; height:16px; min-height:0; margin:0; accent-color:#c6f432 }
 .eq-top .seg { max-width:100%; overflow-x:auto; scrollbar-width:none; flex-wrap:nowrap } .eq-top .seg::-webkit-scrollbar { display:none } .eq-top .seg button { flex:none }
 .eq-notes { list-style:none; margin:12px 0 0; padding:10px 12px; border-radius:12px; background:var(--hover); display:flex; flex-direction:column; gap:5px }
 .eq-notes li { display:flex; gap:7px; font-size:13px; color:var(--muted) } .eq-notes svg { width:15px; height:15px; flex:none; margin-top:2px; color:#86ae00 }

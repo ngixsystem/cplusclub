@@ -9,10 +9,13 @@ use Illuminate\Support\Facades\DB;
  * the ready-made builds for 30, 50, 100, 150 and 200 PCs. Prices are the supplier's, entered by
  * the owner on the «Прайс» page; until then a line shows «цена по запросу».
  *
- * Sizing (CCBoot guidance: 128 GB RAM for 60–200 PCs, two or more servers with load balancing
- * above 100 PCs): one server on gaming parts (MSI Z890, Intel Core Ultra, DDR5) up to 100 PCs, two from 150; 10G between servers,
- * switches and the router; one 48-port Pixietech access switch per 48 ports with 10% spare,
- * a Pixietech aggregation switch from 100 PCs; MikroTik sized by club.
+ * Sizing follows CCBoot (ccboot.com → Server requirements / Server hardware example / Network):
+ *  - RAM: 10–30 PCs 32 GB, 30–70 64 GB, 70–100 128 GB+; the 100–200 example is 128 GB DDR5 (4 × 32).
+ *  - Separate SSDs for Windows, the image, games and writeback; at least two writeback disks
+ *    (CCBoot balances them itself, no RAID); a 4 TB NVMe for games and a save-data disk from 100 PCs.
+ *  - Gaming parts: Core i5-class up to 60 PCs, i9-class with a top Z-series board for 100–200.
+ *  - One 10G port on the server from 30 PCs, two 10G ports above 50 PCs, the card in PCIE_1 (x16).
+ *  - One server covers up to 200 PCs; a second one is an optional reserve.
  */
 final class Equipment
 {
@@ -20,7 +23,7 @@ final class Equipment
 
     public const KINDS = [
         'motherboard' => 'Материнская плата', 'cpu' => 'Процессор', 'cooler' => 'Охлаждение', 'ram' => 'Память',
-        'ssd_game' => 'Диск под игры', 'ssd_wb' => 'Диск writeback', 'ssd_sys' => 'Диск системы и образа', 'nic' => 'Сетевая карта',
+        'ssd_sys' => 'Диск системы', 'ssd_img' => 'Диск образа', 'ssd_game' => 'Диск под игры', 'ssd_wb' => 'Диск writeback', 'ssd_save' => 'Диск сохранений', 'nic' => 'Сетевая карта',
         'case' => 'Корпус', 'psu' => 'Блок питания', 'router' => 'Роутер', 'switch_access' => 'Коммутатор доступа', 'switch_core' => 'Коммутатор ядра',
         'cable' => 'Кабели и модули', 'rack' => 'Стойка и монтаж', 'ups' => 'ИБП',
     ];
@@ -31,22 +34,31 @@ final class Equipment
     public static function catalog(): array
     {
         $rows = [
-            ['mb_z890_pro', 'motherboard', 'MSI', 'PRO Z890-A WIFI', 'LGA1851, Intel Core Ultra 200S, 4 × DDR5 до 256 ГБ, ATX'],
-            ['mb_z890_tomahawk', 'motherboard', 'MSI', 'MAG Z890 TOMAHAWK WIFI', 'LGA1851, игровая серия MAG, усиленное питание, 4 × DDR5 до 256 ГБ, ATX'],
-            ['mb_z890_carbon', 'motherboard', 'MSI', 'MPG Z890 CARBON WIFI', 'LGA1851, топовая игровая серия MPG, 4 × DDR5 до 256 ГБ, ATX'],
-            ['cpu_ultra5_245k', 'cpu', 'Intel', 'Core Ultra 5 245K', '14 ядер (6P + 8E), LGA1851'],
-            ['cpu_ultra7_265k', 'cpu', 'Intel', 'Core Ultra 7 265K', '20 ядер (8P + 12E), LGA1851'],
-            ['cpu_ultra9_285k', 'cpu', 'Intel', 'Core Ultra 9 285K', '24 ядра (8P + 16E), LGA1851'],
-            ['cool_tower', 'cooler', '—', 'Башенный кулер LGA1851', 'Высота до 160 мм — входит в корпус 4U'],
-            ['cool_aio360', 'cooler', '—', 'СЖО 360 мм LGA1851', 'Для Core Ultra 9 под длительной нагрузкой; нужен корпус с местом под радиатор'],
-            ['ram_32', 'ram', 'Kingston', 'FURY Beast DDR5 32 ГБ 6000', 'Игровая DDR5, модуль 32 ГБ'],
-            ['ram_48', 'ram', 'Kingston', 'FURY Beast DDR5 48 ГБ 6000', 'Игровая DDR5, модуль 48 ГБ'],
-            ['nvme_4tb', 'ssd_game', 'Samsung', '990 PRO 4 ТБ', 'NVMe M.2 PCIe 4.0 — игровой диск'],
-            ['nvme_2tb', 'ssd_game', 'Samsung', '990 PRO 2 ТБ', 'NVMe M.2 PCIe 4.0'],
-            ['sata_1tb', 'ssd_wb', 'Samsung', '870 EVO 1 ТБ', 'SATA SSD — writeback, два диска для балансировки'],
-            ['sata_2tb', 'ssd_wb', 'Samsung', '870 EVO 2 ТБ', 'SATA SSD — writeback, два диска для балансировки'],
-            ['sata_500', 'ssd_sys', 'Samsung', '870 EVO 500 ГБ', 'SATA SSD — Windows Server и образ'],
-            ['nic_x710', 'nic', 'Intel', 'X710-DA2', 'PCIe, 2 × 10G SFP+ — сервер к коммутатору'],
+            ['mb_z890_pro', 'motherboard', 'MSI', 'PRO Z890-A WIFI', 'LGA1851, 4 × DDR5, 2 × PCIe x16, M.2 NVMe под writeback и игры, ATX — до 60 ПК'],
+            ['mb_z890_tomahawk', 'motherboard', 'MSI', 'MAG Z890 TOMAHAWK WIFI', 'LGA1851, игровая серия MAG, 4 × DDR5, 2 × PCIe x16, ATX — 60–100 ПК'],
+            ['mb_z890_godlike', 'motherboard', 'MSI', 'MEG Z890 GODLIKE', 'LGA1851, топовая серия MEG, много слотов M.2 — 100–200 ПК (CCBoot для этого размера берёт MEG GODLIKE)'],
+            ['mb_z890_carbon', 'motherboard', 'MSI', 'MPG Z890 CARBON WIFI', 'LGA1851, игровая серия MPG, 4 × DDR5, ATX'],
+            ['cpu_ultra5_245k', 'cpu', 'Intel', 'Core Ultra 5 245K', '14 ядер (6P + 8E), со встроенной графикой — уровень Core i5, до 60 ПК'],
+            ['cpu_ultra7_265k', 'cpu', 'Intel', 'Core Ultra 7 265K', '20 ядер (8P + 12E), со встроенной графикой — 60–100 ПК'],
+            ['cpu_ultra9_285k', 'cpu', 'Intel', 'Core Ultra 9 285K', '24 ядра (8P + 16E), со встроенной графикой — уровень Core i9, 100–200 ПК'],
+            ['cool_tower', 'cooler', '—', 'Башенный кулер LGA1851, 2 вентилятора', 'Высота до 160 мм — входит в корпус 4U'],
+            ['cool_aio360', 'cooler', '—', 'СЖО 360 мм LGA1851', 'Если корпус с местом под радиатор'],
+            ['ram_16', 'ram', 'Kingston', 'FURY Beast DDR5 16 ГБ 6000', 'Игровая DDR5, без подсветки'],
+            ['ram_32', 'ram', 'Kingston', 'FURY Beast DDR5 32 ГБ 6000', 'Игровая DDR5, без подсветки'],
+            ['ram_48', 'ram', 'Kingston', 'FURY Beast DDR5 48 ГБ 6000', 'Игровая DDR5, без подсветки'],
+            ['sata_500', 'ssd_sys', 'Samsung', '870 EVO 500 ГБ', 'SATA SSD — Windows Server и CCBoot'],
+            ['sys_1tb', 'ssd_sys', 'Samsung', '870 EVO 1 ТБ', 'SATA SSD — Windows Server и CCBoot'],
+            ['img_500', 'ssd_img', 'Samsung', '870 EVO 500 ГБ', 'SATA SSD — отдельный диск под образ клиентов'],
+            ['nvme_2tb', 'ssd_game', 'Samsung', '990 PRO 2 ТБ', 'NVMe — онлайн-игры'],
+            ['nvme_4tb', 'ssd_game', 'Samsung', '990 PRO 4 ТБ', 'NVMe — онлайн-игры'],
+            ['nvme_wb_500', 'ssd_wb', 'Samsung', '980 PRO 500 ГБ', 'NVMe — writeback, отдельными дисками без RAID'],
+            ['nvme_wb_1tb', 'ssd_wb', 'Samsung', '980 PRO 1 ТБ', 'NVMe — writeback, отдельными дисками без RAID'],
+            ['sata_1tb', 'ssd_wb', 'Samsung', '870 EVO 1 ТБ', 'SATA SSD — writeback (дешевле NVMe)'],
+            ['sata_2tb', 'ssd_wb', 'Samsung', '870 EVO 2 ТБ', 'SATA SSD — writeback (дешевле NVMe)'],
+            ['nvme_save_2tb', 'ssd_save', 'Samsung', '990 PRO 2 ТБ', 'NVMe — сохранения игр и профили'],
+            ['sata_offline_2tb', 'ssd_save', 'Samsung', 'PM893 1,92 ТБ', 'SATA SSD — офлайн-игры (по желанию)'],
+            ['nic_x710', 'nic', 'Intel', 'X710-DA2', '2 × 10G SFP+, в слот PCIE_1 (x16). До 50 ПК занят 1 порт, больше 50 — оба'],
+            ['nic_x550', 'nic', 'Intel', 'X550-T2', '2 × 10GBase-T (RJ45) — если коммутатор с медными 10G'],
             ['case_4u', 'case', '—', 'Серверный корпус 4U 19"', 'Под игровую ATX-плату, места под 2.5"/3.5", рельсы'],
             ['psu_850', 'psu', '—', 'Блок питания 850 Вт 80+ Gold', 'ATX 3.1'],
             ['rt_rb5009', 'router', 'MikroTik', 'RB5009UG+S+IN', '7 × 1G, 1 × 2.5G, 1 × 10G SFP+, 4 ядра — до ~100 ПК, 2 провайдера'],
@@ -77,25 +89,31 @@ final class Equipment
         $pcs = max(1, $pcs);
         $size = collect(self::SIZES)->first(fn ($s) => $s >= $pcs) ?? 200;
         $big = $size >= 150;
-        $servers = $big ? 2 : 1;
+        $servers = 1;                                         // CCBoot: one server up to 200 PCs; a reserve is optional
         $ports = (int) ceil($pcs * 1.1) + 4;                 // PCs + 10% spare + admin, cashier, cameras
         $access = max(1, (int) ceil($ports / 48));
         $core = $size >= 100 ? 1 : 0;
         $panels = (int) ceil($ports / 24);
+        $tenG = $size > 50 ? 2 : 1;                           // 10G ports used on the server
 
-        $perServer = match (true) {
-            $size <= 30 => ['cpu_ultra5_245k' => 1, 'ram_32' => 2, 'nvme_4tb' => 1, 'sata_1tb' => 2],
-            $size <= 50 => ['cpu_ultra7_265k' => 1, 'ram_48' => 2, 'nvme_4tb' => 1, 'sata_1tb' => 2],
-            $size <= 100 => ['cpu_ultra7_265k' => 1, 'ram_32' => 4, 'nvme_4tb' => 2, 'sata_2tb' => 2],
-            $size <= 150 => ['cpu_ultra7_265k' => 1, 'ram_32' => 4, 'nvme_4tb' => 2, 'sata_1tb' => 2],
-            default => ['cpu_ultra9_285k' => 1, 'ram_48' => 4, 'nvme_4tb' => 2, 'sata_2tb' => 2],
+        // Order inside a server: board, CPU, cooler, RAM, disks, NIC, case, PSU.
+        $server = match (true) {
+            $size <= 30 => ['mb_z890_pro' => 1, 'cpu_ultra5_245k' => 1, 'cool_tower' => 1, 'ram_16' => 2,                // 32 GB
+                'sata_500' => 1, 'img_500' => 1, 'nvme_2tb' => 1, 'nvme_wb_500' => 2],
+            $size <= 50 => ['mb_z890_pro' => 1, 'cpu_ultra5_245k' => 1, 'cool_tower' => 1, 'ram_32' => 2,                // 64 GB
+                'sata_500' => 1, 'img_500' => 1, 'nvme_2tb' => 1, 'nvme_wb_500' => 2],
+            $size <= 100 => ['mb_z890_tomahawk' => 1, 'cpu_ultra7_265k' => 1, 'cool_tower' => 1, 'ram_32' => 4,         // 128 GB
+                'sys_1tb' => 1, 'img_500' => 1, 'nvme_4tb' => 1, 'nvme_wb_1tb' => 3],
+            default => ['mb_z890_godlike' => 1, 'cpu_ultra9_285k' => 1, 'cool_tower' => 1, 'ram_32' => 4,               // 128 GB
+                'sys_1tb' => 1, 'img_500' => 1, 'nvme_4tb' => 1, 'nvme_wb_1tb' => 3, 'nvme_save_2tb' => 1],
         };
-        $cpu = array_slice($perServer, 0, 1, true);
-        $board = $size >= 100 ? 'mb_z890_tomahawk' : 'mb_z890_pro';
-        $server = [$board => 1] + $cpu + ['cool_tower' => 1] + array_slice($perServer, 1, null, true) + ['sata_500' => 1, 'nic_x710' => 1, 'case_4u' => 1, 'psu_850' => 1];
+        $server += ['nic_x710' => 1, 'case_4u' => 1, 'psu_850' => 1];
+        $ram = ['ram_16' => 16, 'ram_32' => 32, 'ram_48' => 48];
+        $ramGb = collect($server)->filter(fn ($q, $c) => isset($ram[$c]))->map(fn ($q, $c) => $q * $ram[$c])->sum();
+        $m2 = collect($server)->filter(fn ($q, $c) => str_starts_with($c, 'nvme'))->sum();
         $router = $size <= 50 ? 'rt_rb5009' : ($size <= 150 ? 'rt_ccr2004' : 'rt_ccr2116');
         $uplinks = $big ? 2 : 1;                              // 2 × 10G (LACP) per access switch in big clubs
-        $dac = $servers * 2 + 1 + ($core ? $access * $uplinks : max(0, $access - 1));
+        $dac = $servers * $tenG + 1 + ($core ? $access * $uplinks : max(0, $access - 1));
 
         $lines = [];
         foreach ($server as $code => $q) $lines[] = ['code' => $code, 'qty' => $q * $servers, 'group' => 'server'];
@@ -114,10 +132,13 @@ final class Equipment
         if ($pcs > 50) $works[] = ['code' => 'srv_diskless_pc', 'qty' => $pcs - 50];
 
         $notes = [
-            $servers > 1 ? "Два сервера с балансировкой нагрузки: при отказе одного клуб продолжает работать." : 'Один сервер CCBoot / iCafeCloud.',
+            "Сборка по рекомендациям CCBoot: {$ramGb} ГБ DDR5, отдельные SSD под систему, образ, игры и writeback".($size >= 150 ? ', диск под сохранения' : '').'.',
+            "Writeback — {$server[$size <= 50 ? 'nvme_wb_500' : 'nvme_wb_1tb']} отдельных диска без RAID: CCBoot сам распределяет нагрузку. Нужно слотов M.2 на плате: {$m2}.",
+            'Сетевая карта 10G — в слот PCIE_1 (x16); '.($tenG > 1 ? 'больше 50 ПК — к коммутатору идут оба порта 10G.' : 'к коммутатору идёт один порт 10G.'),
             "Портов в сети: {$ports} (ПК + 10% запаса + касса, админ, камеры).",
-            $core ? 'Коммутатор ядра соединяет сервер'.($servers > 1 ? 'ы' : '').', коммутаторы доступа и роутер по 10G.' : 'Сервер и роутер подключаются к коммутатору по 10G.',
+            $core ? 'Коммутатор ядра соединяет сервер, коммутаторы доступа и роутер по 10G.' : 'Сервер и роутер подключаются к коммутатору по 10G.',
         ];
+        if ($big) $notes[] = 'Один сервер тянет до 200 ПК. Для резерва можно добавить второй такой же сервер.';
         if ($pcs > 200) $notes[] = 'Для клубов больше 200 ПК нужен отдельный проект — сборка показана для 200.';
 
         return ['size' => $size, 'pcs' => $pcs, 'servers' => $servers, 'ports' => $ports, 'lines' => $lines, 'works' => $works, 'notes' => $notes];

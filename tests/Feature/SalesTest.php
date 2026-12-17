@@ -101,7 +101,8 @@ class SalesTest extends TestCase
         $this->assertSame(1, $pick($p30, 'rt_rb5009'));
         $this->assertSame(1, $pick($p30, 'sw_pxt_48tx'));
         $this->assertSame(0, $pick($p30, 'sw_pxt_24fx'));
-        $this->assertSame(2, $pick($p30, 'ram_32'));                                          // 64 GB
+        $this->assertSame(2, $pick($p30, 'ram_16'));                                          // 32 GB (CCBoot 10–30)
+        $this->assertSame(2, $pick($p30, 'nvme_wb_500'));
 
         $p100 = \App\Domain\Sales\Equipment::preset(100);
         $this->assertSame(1, $pick($p100, 'rt_ccr2004'));
@@ -110,9 +111,12 @@ class SalesTest extends TestCase
         $this->assertSame(4, $pick($p100, 'ram_32'));                                         // 128 GB
 
         $p200 = \App\Domain\Sales\Equipment::preset(190);
-        $this->assertSame(2, $p200['servers']);
-        $this->assertSame(2, $pick($p200, 'mb_z890_tomahawk'));
-        $this->assertSame(8, $pick($p200, 'ram_48'));                                         // 2 × 192 GB
+        $this->assertSame(1, $p200['servers']);                                             // CCBoot: one server to 200 PCs
+        $this->assertSame(1, $pick($p200, 'mb_z890_godlike'));
+        $this->assertSame(1, $pick($p200, 'cpu_ultra9_285k'));
+        $this->assertSame(4, $pick($p200, 'ram_32'));                                         // 128 GB
+        $this->assertSame(3, $pick($p200, 'nvme_wb_1tb'));
+        $this->assertSame(1, $pick($p200, 'nvme_save_2tb'));
         $this->assertSame(1, $pick($p200, 'rt_ccr2116'));
         $this->assertSame(5, $pick($p200, 'sw_pxt_48tx'));
         $this->assertContains(['code' => 'srv_diskless_pc', 'qty' => 140], $p200['works']);
@@ -132,7 +136,7 @@ class SalesTest extends TestCase
         $this->actingAs($owner)->post('/sales/prices/equipment/'.$id, ['kind' => 'nic', 'brand' => 'Intel', 'model' => 'X710-DA2', 'specs' => 'x', 'price_usd' => 210, 'active' => true])->assertRedirect();
         $this->assertSame(210.0, (float) DB::table('equipment_items')->where('id', $id)->value('price_usd'));
         $seller = User::factory()->create(['role' => 'sales']);
-        $this->actingAs($seller)->getJson('/sales/equipment/preset?pcs=150')->assertOk()->assertJson(['size' => 150, 'servers' => 2]);
+        $this->actingAs($seller)->getJson('/sales/equipment/preset?pcs=150')->assertOk()->assertJson(['size' => 150, 'servers' => 1]);
         $this->actingAs($seller)->post('/sales/prices/equipment/'.$id, ['kind' => 'nic', 'brand' => 'X', 'model' => 'Y', 'price_usd' => 1])->assertForbidden();
         $this->actingAs($seller)->post('/sales/quotes', ['client_name' => 'Новый клуб', 'pcs' => 50,
             'equipment' => ['size' => 50, 'lines' => [['code' => 'sw_pxt_48tx', 'qty' => 2, 'group' => 'network']]]])->assertRedirect();
