@@ -189,7 +189,7 @@ const setAll = (v: boolean) => { for (const k of Object.keys(picked)) picked[k] 
 </template>
 
 <style scoped>
-.qs { position:fixed; inset:0; margin:auto; width:min(760px, 96vw); max-height:92dvh; padding:0; border:1px solid var(--border); border-radius:20px; background:var(--surface); color:var(--text); box-shadow:0 30px 80px rgba(0,0,0,.45); overflow:hidden }
+.qs { position:fixed; inset:0; margin:auto; width:min(760px, 96vw); max-height:92dvh; padding:0; border:1px solid var(--border); border-radius:20px; background:var(--surface); color:var(--text); box-shadow:0 30px 80px rgba(0,0,0,.45); overflow:clip }
 .qs[open] { display:flex; flex-direction:column; animation:qs-in .22s cubic-bezier(.2,.8,.2,1) }
 .qs::backdrop { background:rgba(0,0,0,.6); backdrop-filter:blur(3px) }
 @keyframes qs-in { from { opacity:0; transform:translateY(12px) scale(.98) } to { opacity:1; transform:none } }
@@ -199,7 +199,7 @@ const setAll = (v: boolean) => { for (const k of Object.keys(picked)) picked[k] 
 .spark { width:38px; height:38px; border-radius:12px; display:grid; place-items:center; background:#c6f432; color:#111; flex:none } .spark svg { width:20px; height:20px }
 .dots { display:flex; gap:6px } .dots i { width:22px; height:4px; border-radius:4px; background:var(--border) } .dots i.on { background:#c6f432 }
 .icon { min-height:0; width:36px; height:36px; padding:0; border-radius:10px; background:transparent; border:1px solid var(--border); color:var(--text); display:grid; place-items:center; flex:none } .icon svg { width:18px; height:18px } .icon:hover { background:var(--hover) }
-.qs-body { overflow-y:auto; padding:18px 20px 0; display:flex; flex-direction:column; gap:14px }
+.qs-body { flex:1 1 auto; min-height:0; overscroll-behavior:contain; overflow-y:auto; padding:18px 20px 0; display:flex; flex-direction:column; gap:14px }
 .q { border:1px solid var(--border); border-radius:16px; padding:14px 16px; margin:0; display:flex; flex-direction:column; gap:10px; min-width:0 }
 .q legend { display:flex; align-items:center; gap:8px; font-weight:700; font-size:15px; padding:0 6px } .q legend svg { width:18px; height:18px; color:#9bc400 }
 .q-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
@@ -222,10 +222,10 @@ const setAll = (v: boolean) => { for (const k of Object.keys(picked)) picked[k] 
 .notes li::before { content:'•'; color:#9bc400; margin-right:8px }
 .sec-head { display:flex; justify-content:space-between; align-items:baseline; margin-top:4px } .sec-head h3 { margin:0; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted) } .sec-head span { font-size:13px; color:var(--muted) }
 .link { min-height:0; padding:0; border:0; background:none; color:var(--text); text-decoration:underline; font-size:13px; font-weight:500 }
-.opt { display:flex; align-items:center; gap:12px; padding:13px 14px; border:1.5px solid var(--border); border-radius:14px; cursor:pointer; transition:border-color .15s, background .15s; margin-top:-6px }
+.opt { position:relative; display:flex; align-items:center; gap:12px; padding:13px 14px; border:1.5px solid var(--border); border-radius:14px; cursor:pointer; transition:border-color .15s, background .15s; margin-top:-6px }
 .opt:hover { background:var(--hover) }
 .opt.on { border-color:#9bc400; background:color-mix(in srgb, #c6f432 7%, transparent) }
-.opt input { position:absolute; opacity:0; width:1px; height:1px }
+.opt input { position:absolute; inset:0; margin:0; opacity:0; width:100%; height:100%; cursor:pointer; pointer-events:none }
 .opt input:focus-visible + .box { outline:2px solid var(--ring); outline-offset:2px }
 .box { width:22px; height:22px; border-radius:7px; border:1.5px solid var(--border-strong); display:grid; place-items:center; flex:none; transition:all .15s }
 .box svg { width:14px; height:14px; opacity:0; transform:scale(.6); transition:all .15s; color:#111 }
