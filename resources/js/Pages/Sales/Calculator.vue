@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import { Car, Cctv, Check, ChevronDown, HardDrive, Info, Cpu, FileText, LayoutGrid, ListChecks, Minus, Network, Package, Plus, RefreshCw, Search, Server, ShieldCheck, Sparkles, Wrench, X } from 'lucide-vue-next';
+import { Car, Cctv, Check, ShieldAlert, ChevronDown, HardDrive, Info, Cpu, FileText, LayoutGrid, ListChecks, Minus, Network, Package, Plus, RefreshCw, Search, Server, ShieldCheck, Sparkles, Wrench, X } from 'lucide-vue-next';
 import Shell from '../../Layouts/Shell.vue';
 import QuickStart, { type QuickResult } from '../../Components/QuickStart.vue';
 
@@ -14,7 +14,7 @@ type EqItem = { code: string; kind: string; brand: string; model: string; specs:
 type EqLine = { code: string; qty: number; group: 'server' | 'network' | 'power' };
 type EqPriced = EqLine & { kind: string; brand: string; model: string; specs: string | null; unit_price: number | null; sum_usd: number | null; sum_uzs: number | null };
 type Preset = { size: number; pcs: number; servers: number; ports: number; lines: EqLine[]; works: { code: string; qty: number }[]; notes: string[] };
-type Result = { equipment: { lines: EqPriced[]; total: number; total_uzs: number; missing: number; size: number | null; servers: number | null }; rate: number; pcs: number; tariff: (Tariff & { features: string[] }) | null; discount: number; discount_scope: string; subscriber_pct: number; lines: Line[];
+type Result = { equipment: { lines: EqPriced[]; total: number; total_uzs: number; missing: number; size: number | null; servers: number | null; checks?: { level: 'error' | 'warn'; text: string }[] }; rate: number; pcs: number; tariff: (Tariff & { features: string[] }) | null; discount: number; discount_scope: string; subscriber_pct: number; lines: Line[];
   totals: { equipment: number; equipment_uzs: number; equipment_missing: number; monthly_list: number; monthly_off: number; monthly: number; monthly_uzs: number; once_list: number; once_benefits: number; once_seller_off: number; once: number; once_uzs: number; first: number; first_uzs: number; saved: number; has_from: boolean } };
 const props = defineProps<{ categories: Record<string, string>; catalog: Item[]; tariffs: Tariff[]; rate: { rate: number; date: string; source: string };
   maxDiscount: number; subscriberPct: number; equipment: EqItem[]; kinds: Record<string, string>; groups: Record<string, string>; sizes: number[]; edit: (Record<string, any> & { id: number; number: string }) | null }>();
@@ -241,6 +241,11 @@ function reset() {
                 <button type="button" class="link muted" @click="dropEquipment">Убрать оборудование</button>
               </div>
             </div>
+            <div v-if="result?.equipment?.checks?.length" class="eq-checks" role="status">
+              <b><ShieldAlert aria-hidden="true" />Проверка совместимости</b>
+              <ul><li v-for="c in result.equipment.checks" :key="c.text" :data-level="c.level">{{ c.text }}</li></ul>
+            </div>
+            <p v-else-if="result?.equipment?.lines?.length" class="eq-ok"><ShieldCheck aria-hidden="true" />Сборка совместима: слоты памяти и M.2, порты коммутаторов, место в шкафу — в порядке.</p>
             <ul v-if="eq.notes.length" class="eq-notes"><li v-for="n in eq.notes" :key="n"><Info aria-hidden="true" />{{ n }}</li></ul>
             <div v-for="g in eqGroups" :key="g.key" class="eq-grp">
               <h3>{{ g.title }}<template v-if="g.key === 'server' && eq.servers > 1"> × {{ eq.servers }} <small>(количество — на все серверы)</small></template></h3>
@@ -546,6 +551,11 @@ function reset() {
 .size:hover { border-color:#9bc400; opacity:1 } .size b { font-size:26px; letter-spacing:-.02em; line-height:1 } .size span { font-size:12.5px; color:var(--muted) }
 .size em { position:absolute; top:-10px; font-style:normal; font-size:11px; font-weight:700; background:#c2f603; color:#09090b; padding:2px 8px; border-radius:20px }
 .size.reco { border-color:#9bc400; box-shadow:0 0 0 4px rgba(194,246,3,.18) }
+.eq-checks { border:1px solid color-mix(in srgb, var(--warning) 45%, transparent); background:color-mix(in srgb, var(--warning) 8%, transparent); border-radius:12px; padding:10px 14px; display:flex; flex-direction:column; gap:6px }
+.eq-checks b { display:flex; align-items:center; gap:7px; font-size:13.5px } .eq-checks b svg { width:16px; height:16px; color:var(--warning) }
+.eq-checks ul { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px; font-size:13px }
+.eq-checks li[data-level="error"] { color:var(--error); font-weight:600 }
+.eq-ok { display:flex; align-items:center; gap:7px; margin:0; font-size:13px; color:var(--success) } .eq-ok svg { width:16px; height:16px; flex:none }
 .eq-top { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap }
 .eq-right { display:flex; align-items:center; gap:16px; flex-wrap:wrap }
 .srv-toggle { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--muted, #9a9a9a); cursor:pointer } .srv-toggle input { width:16px !important; height:16px; min-height:0; margin:0; accent-color:#c6f432 }

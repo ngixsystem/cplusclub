@@ -17,8 +17,20 @@ final class QuotePdf
 
     public function pdf(array $q): string
     {
+        return self::convert($this->html($q));
+    }
+
+    public static function assets(): array
+    {
+        $asset = fn (string $f) => base64_encode((string) file_get_contents(resource_path('report/'.$f)));
+        return ['logo' => $asset('logo-dark.png'),
+            'font_latin' => $asset('geist-latin-wght-normal.woff2'), 'font_cyr' => $asset('geist-cyrillic-wght-normal.woff2')];
+    }
+
+    public static function convert(string $html): string
+    {
         $r = Http::connectTimeout(5)->timeout(60)
-            ->attach('files', $this->html($q), 'index.html', ['Content-Type' => 'text/html'])
+            ->attach('files', $html, 'index.html', ['Content-Type' => 'text/html'])
             ->post(rtrim((string) config('services.gotenberg.url'), '/').'/forms/chromium/convert/html', [
                 'paperWidth' => '8.27', 'paperHeight' => '11.69', 'marginTop' => '0', 'marginBottom' => '0', 'marginLeft' => '0', 'marginRight' => '0',
                 'printBackground' => 'true', 'preferCssPageSize' => 'true',

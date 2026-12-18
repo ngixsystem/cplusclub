@@ -4,9 +4,10 @@ import { computed, ref } from 'vue';
 import { ArrowLeft, Copy, Download, ExternalLink, Pencil, Send } from 'lucide-vue-next';
 import Shell from '../../Layouts/Shell.vue';
 import QuoteSheet from '../../Components/QuoteSheet.vue';
+import DealPanel, { type Deal } from '../../Components/DealPanel.vue';
 import { type Quote, statusOf, usd } from './status';
 
-const props = defineProps<{ quote: Quote & { link: string; seller: string | null } }>();
+const props = defineProps<{ quote: Quote & { link: string; seller: string | null }; deal: Deal }>();
 const q = computed(() => props.quote);
 const copied = ref(false);
 async function copy() { try { await navigator.clipboard.writeText(q.value.link); copied.value = true; setTimeout(() => (copied.value = false), 1600); } catch { prompt('Скопируйте ссылку', q.value.link); } }
@@ -51,8 +52,9 @@ const expired = computed(() => ['sent', 'viewed'].includes(q.value.status) && ne
             <button type="button" class="button secondary" :disabled="quote.status === 'accepted'" @click="setStatus('accepted')">Согласовано</button>
             <button type="button" class="button secondary" :disabled="quote.status === 'lost'" @click="setStatus('lost')">Отказ</button>
           </div>
-          <p class="muted">Если изменить расчёт, клиент по той же ссылке увидит новую версию.</p>
+          <p class="muted">«Согласовано» оформляет сделку: начисляет комиссию, заводит клуб и заявку на внедрение. Если изменить расчёт, клиент по той же ссылке увидит новую версию.</p>
         </div>
+        <DealPanel :quote-id="quote.id" :deal="deal" />
       </aside>
     </div>
   </Shell>

@@ -32,6 +32,11 @@ Route::middleware('auth')->group(function () {
     Route::get('/sales/quotes/{id}', [\App\Http\Controllers\SalesController::class, 'show'])->whereNumber('id');
     Route::post('/sales/quotes/{id}/status', [\App\Http\Controllers\SalesController::class, 'status'])->whereNumber('id');
     Route::get('/sales/quotes/{id}/pdf', [\App\Http\Controllers\SalesController::class, 'pdf'])->whereNumber('id')->middleware('throttle:10,1');
+    Route::post('/sales/quotes/{id}/client', [\App\Http\Controllers\SalesController::class, 'clientReq'])->whereNumber('id');
+    Route::get('/sales/quotes/{id}/{kind}', [\App\Http\Controllers\SalesController::class, 'document'])->whereNumber('id')->whereIn('kind', ['contract', 'invoice'])->middleware('throttle:20,1');
+    Route::post('/sales/quotes/{id}/commission', [\App\Http\Controllers\SalesController::class, 'markPaid'])->whereNumber('id');
+    Route::get('/sales/earnings', [\App\Http\Controllers\SalesController::class, 'earnings']);
+    Route::post('/sales/prices/company', [\App\Http\Controllers\SalesController::class, 'saveCompany']);
     Route::get('/sales/prices', [\App\Http\Controllers\SalesController::class, 'prices']);
     Route::post('/sales/prices/items', [\App\Http\Controllers\SalesController::class, 'saveItem']);
     Route::post('/sales/prices/items/{id}', [\App\Http\Controllers\SalesController::class, 'saveItem'])->whereNumber('id');

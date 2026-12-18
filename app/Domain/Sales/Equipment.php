@@ -84,6 +84,92 @@ final class Equipment
         }, $rows);
     }
 
+    /** Board limits from MSI's spec pages: DIMM slots, max RAM, M.2 slots (GODLIKE: 6 onboard + 2 on the M.2 card), SATA ports. */
+    public const BOARDS = [
+        'mb_z890_pro' => ['dimm' => 4, 'ram' => 256, 'm2' => 4, 'sata' => 4],
+        'mb_z890_tomahawk' => ['dimm' => 4, 'ram' => 256, 'm2' => 4, 'sata' => 4],
+        'mb_z890_carbon' => ['dimm' => 4, 'ram' => 256, 'm2' => 5, 'sata' => 4],
+        'mb_z890_godlike' => ['dimm' => 4, 'ram' => 256, 'm2' => 8, 'sata' => 4],
+    ];
+
+    /** Rack units each item takes; a rack's own size is its capacity. */
+    private const UNITS = ['case_4u' => 4, 'sw_pxt_48tx' => 1, 'sw_pxt_24tx' => 1, 'sw_pxt_24fx' => 1, 'rt_rb5009' => 1, 'rt_ccr2004' => 1, 'rt_ccr2116' => 1,
+        'patch_24' => 1, 'org_1u' => 1, 'ups_1500' => 2, 'ups_3000' => 2];
+    private const RACKS = ['rack_22u' => 22, 'rack_42u' => 42];
+
+    private static function modelOf(string $code): string
+    {
+        foreach (self::catalog() as $i) if ($i['code'] === $code) return 'MSI '.$i['model'];
+        return $code;
+    }
+
+    /** RAM CCBoot recommends for the club size, GB. */
+    public static function ramFor(int $pcs): int
+    {
+        return $pcs <= 30 ? 32 : ($pcs <= 70 ? 64 : 128);
+    }
+
+    /**
+     * Compatibility of a build: board limits (RAM, M.2, SATA), the CCBoot minimums (RAM, two writeback
+     * disks, a 10G card), parts per server, switch ports for the PCs and rack units.
+     * @param array<int,array{code:string,kind:string,qty:int|float}> $lines priced lines
+     * @return array<int,array{level:'error'|'warn',text:string}>
+     */
+    public static function check(array $lines, int $pcs): array
+    {
+        $out = [];
+        $err = function (string $t) use (&$out) { $out[] = ['level' => 'error', 'text' => $t]; };
+        $warn = function (string $t) use (&$out) { $out[] = ['level' => 'warn', 'text' => $t]; };
+        $sum = fn (callable $f) => (int) collect($lines)->filter($f)->sum('qty');
+        $kind = fn (string ...$k) => $sum(fn ($l) => in_array($l['kind'], $k, true));
+        $code = fn (string $c) => $sum(fn ($l) => $l['code'] === $c);
+
+        $boards = collect($lines)->where('kind', 'motherboard');
+        $servers = (int) $boards->sum('qty');
+        $serverParts = $kind('cpu', 'ram', 'ssd_sys', 'ssd_img', 'ssd_game', 'ssd_wb', 'ssd_save', 'nic', 'case', 'psu', 'cooler');
+        if ($serverParts && ! $servers) $err('В сборке нет материнской платы — без неё сервер не собрать.');
+        if ($servers) {
+            if ($boards->count() > 1) $warn('В сборке разные материнские платы — проверьте, что это осознанно (резервный сервер другой модели).');
+            $lim = self::BOARDS[$boards->first()['code']] ?? ['dimm' => 4, 'ram' => 256, 'm2' => 4, 'sata' => 4];
+            $board = $boards->first()['model'] ?? 'плата';
+            $per = fn (int $n) => $n / $servers;
+            if ($kind('cpu') !== $servers) $err("Процессоров {$kind('cpu')}, а плат {$servers} — нужно по одному на сервер.");
+            if ($kind('cooler') < $kind('cpu')) $err('Не на каждый процессор есть кулер.');
+            if ($kind('psu') < $servers) $err('Не на каждый сервер есть блок питания.');
+            if ($kind('case') < $servers) $warn('Не на каждый сервер есть корпус.');
+            $mods = $kind('ram');
+            $gbTotal = collect($lines)->where('kind', 'ram')->sum(fn ($l) => $l['qty'] * (preg_match('/(\d+)\s*ГБ/u', $l['model'] ?? '', $m) ? (int) $m[1] : 0));
+            if ($per($mods) > $lim['dimm']) $err("Модулей памяти {$per($mods)} на сервер, а слотов на {$board} — {$lim['dimm']}.");
+            if ($per($gbTotal) > $lim['ram']) $err("Памяти {$per($gbTotal)} ГБ на сервер — больше максимума платы ({$lim['ram']} ГБ).");
+            if ($mods && $per($mods) % 2) $warn('Нечётное число модулей памяти — двухканальный режим не заработает, ставьте парами.');
+            if ($pcs > 0 && $mods && $per($gbTotal) < self::ramFor($pcs)) $warn('Памяти '.$per($gbTotal).' ГБ — CCBoot для '.$pcs.' ПК рекомендует от '.self::ramFor($pcs).' ГБ.');
+            $nvme = $sum(fn ($l) => str_starts_with($l['code'], 'nvme'));
+            if ($per($nvme) > $lim['m2']) $err("NVMe-дисков {$per($nvme)} на сервер, а слотов M.2 на {$board} — {$lim['m2']}. Возьмите плату с большим числом M.2 или замените часть дисков на SATA.");
+            $sata = $kind('ssd_sys', 'ssd_img', 'ssd_game', 'ssd_wb', 'ssd_save') - $nvme;
+            if ($per($sata) > $lim['sata']) $err("SATA-дисков {$per($sata)} на сервер, а портов SATA на плате — {$lim['sata']}.");
+            if ($per($kind('ssd_wb')) < 2) $warn('Writeback-дисков меньше двух — CCBoot рекомендует от двух отдельных дисков на сервер.');
+            if (! $kind('ssd_game')) $warn('Нет диска под игры.');
+            if (! $kind('ssd_sys')) $warn('Нет диска под систему сервера.');
+            if ($pcs > 30 && $kind('nic') < $servers) $err('Нет сетевой карты 10G — CCBoot требует 10G на сервере от 30 ПК.');
+            if ($code('cool_aio360') && $code('case_4u')) $warn('СЖО 360 мм обычно не помещается в корпус 4U — проверьте место под радиатор.');
+        }
+        $access = $code('sw_pxt_48tx') * 48 + $code('sw_pxt_24tx') * 24;
+        if ($pcs > 0 && ($access || $kind('router'))) {
+            $need = (int) ceil($pcs * 1.1) + 4;
+            if ($access < $pcs + 2) $err("Портов на коммутаторах доступа {$access}, а ПК {$pcs} — не хватит даже без запаса.");
+            elseif ($access < $need) $warn("Портов {$access} — без запаса: на {$pcs} ПК с кассой, админом и камерами нужно около {$need}.");
+            $panels = $code('patch_24') * 24;
+            if ($code('patch_24') && $panels < $pcs) $warn("Патч-панелей на {$panels} портов — меньше, чем ПК.");
+        }
+        if ($access && ! $kind('router')) $warn('В сборке нет роутера.');
+        if (($code('sw_pxt_48tx') + $code('sw_pxt_24tx')) >= 3 && ! $code('sw_pxt_24fx')) $warn('Три и больше коммутатора без коммутатора ядра — сервер упрётся в один uplink.');
+        $rack = collect(self::RACKS)->map(fn ($u, $c) => $u * $code($c))->sum();
+        $units = collect(self::UNITS)->map(fn ($u, $c) => $u * $code($c))->sum();
+        if ($rack && $units > $rack) $err("В шкаф нужно {$units}U, а он на {$rack}U — возьмите шкаф больше.");
+        elseif ($rack && $units > $rack * 0.85) $warn("Шкаф заполнен на {$units} из {$rack}U — почти не остаётся места на расширение.");
+        return $out;
+    }
+
     /** The ready-made build for a club: equipment lines by group, the matching works and notes. */
     public static function preset(int $pcs, ?int $games = null, ?int $future = null): array
     {
@@ -124,6 +210,13 @@ final class Equipment
         $ram = ['ram_16' => 16, 'ram_32' => 32, 'ram_48' => 48];
         $ramGb = collect($server)->filter(fn ($q, $c) => isset($ram[$c]))->map(fn ($q, $c) => $q * $ram[$c])->sum();
         $m2 = collect($server)->filter(fn ($q, $c) => str_starts_with($c, 'nvme'))->sum();
+        // More NVMe than the board has M.2 slots (a big game library) → the next board that fits.
+        $board = array_key_first($server);
+        if ($m2 > self::BOARDS[$board]['m2']) {
+            $fit = collect(self::BOARDS)->filter(fn ($b) => $b['m2'] >= $m2)->sortBy('m2')->keys()->first() ?? 'mb_z890_godlike';
+            $server = [$fit => 1] + array_diff_key($server, [$board => 1]);
+            $notes0 = 'Дисков M.2: '.$m2.' — плата заменена на '.self::modelOf($fit).', на прежней не хватает слотов.';
+        }
         $router = $size <= 50 ? 'rt_rb5009' : ($size <= 150 ? 'rt_ccr2004' : 'rt_ccr2116');
         $uplinks = $big ? 2 : 1;                              // 2 × 10G (LACP) per access switch in big clubs
         $dac = $servers * $tenG + 1 + ($core ? $access * $uplinks : max(0, $access - 1));
@@ -154,6 +247,7 @@ final class Equipment
             "Точек сети: {$points} (ПК + 10% + касса, админ, камеры), кабель — {$spools} бухт. по 305 м.",
         ];
         if ($gameNote) $notes[] = $gameNote;
+        if (isset($notes0)) $notes[] = $notes0;
         if ($target > $pcs) $notes[] = "Сервер, коммутаторы, роутер и шкаф — с запасом до {$target} ПК, точки и кабель — на {$pcs} ПК.";
         if ($big) $notes[] = 'Один сервер тянет до 200 ПК; второй — только как резерв.';
         if ($target > 200) $notes[] = 'Больше 200 ПК — отдельный проект, сборка показана для 200.';

@@ -4,7 +4,7 @@ import { Link, router, usePage } from '@inertiajs/vue3';
 import {
     Activity, Bell, BookOpen, GraduationCap, Building2, CalendarCheck, ChartColumn, Inbox, KeyRound, LayoutDashboard, LogOut,
     Map as MapIcon, MessageCircle, Monitor, PanelLeft, Plug, RefreshCw, ScreenShare, Search, Settings, Ticket, TriangleAlert, Users, X,
-    Calculator, FileText, Tags,
+    Calculator, FileText, Tags, Wallet,
 } from 'lucide-vue-next';
 import ThemeToggle from '../Components/ThemeToggle.vue';
 import BrandLogo from '../Components/BrandLogo.vue';
@@ -22,6 +22,7 @@ const groups = computed<{ title: string; items: NavItem[] }[]>(() => {
     const sales = { title: 'Продажи', items: [
         { href: '/sales', title: 'Калькулятор услуг', icon: Calculator },
         { href: '/sales/quotes', title: 'Коммерческие предложения', icon: FileText },
+        { href: '/sales/earnings', title: role.value === 'sales' ? 'Мои продажи' : 'Комиссии продавцов', icon: Wallet },
         ...(role.value === 'owner' ? [{ href: '/sales/prices', title: 'Прайс и условия', icon: Tags }] : []),
     ] };
     if (role.value === 'sales') return [sales];

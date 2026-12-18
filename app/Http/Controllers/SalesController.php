@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Domain\Sales\{Calculator, Equipment, PriceCatalog, QuotePdf, Rates};
+use App\Domain\Sales\{Calculator, Deal, DealDocs, Equipment, PriceCatalog, QuotePdf, Rates};
 use App\Domain\Telegram\PersonalLink;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -111,6 +111,7 @@ class SalesController extends Controller
             'valid_until' => now()->addDays((int) Calculator::settings()['validity_days'])->toDateString(), 'updated_at' => now()];
         if (! empty($d['quote_id'])) {
             $q = $this->quote($r, (int) $d['quote_id']);
+            Deal::unaccept($q);                                  // a changed quote has to be accepted again
             DB::table('quotes')->where('id', $q->id)->update($row + ['status' => 'sent', 'answered_at' => null, 'client_answer' => null]);
             $id = $q->id;
             $action = 'sales.quote_update';
@@ -145,13 +146,27 @@ class SalesController extends Controller
     public function show(Request $r, int $id)
     {
         $q = $this->quote($r, $id);
-        return Inertia::render('Sales/Quote', ['quote' => self::present($q) + ['link' => self::link($q), 'seller' => DB::table('users')->where('id', $q->user_id)->value('name')]]);
+        $u = $r->user();
+        $company = Calculator::settings()['company'];
+        return Inertia::render('Sales/Quote', ['quote' => self::present($q) + ['link' => self::link($q), 'seller' => DB::table('users')->where('id', $q->user_id)->value('name')],
+            'deal' => [
+                'accepted_at' => $q->accepted_at, 'contract_no' => $q->contract_no, 'commission' => json_decode((string) $q->commission, true),
+                'commission_paid_at' => $q->commission_paid_at, 'club_id' => $q->club_id, 'ticket_id' => $q->ticket_id,
+                'client_req' => json_decode((string) $q->client_req, true) ?: (object) [],
+                'company_ready' => DealDocs::companyReady($company), 'can_pay' => $u->role === 'owner', 'can_open' => $u->role !== 'sales',
+                'estimate' => Deal::commission(json_decode($q->result, true)),
+            ]]);
     }
 
     public function status(Request $r, int $id)
     {
         $q = $this->quote($r, $id);
         $d = $r->validate(['status' => 'required|in:sent,accepted,lost']);
+        if ($d['status'] === 'accepted') {
+            app(Deal::class)->accept($q->id);
+            return back()->with('success', 'Сделка оформлена: комиссия начислена, клуб и заявка на внедрение созданы.');
+        }
+        Deal::unaccept($q);
         DB::table('quotes')->where('id', $q->id)->update(['status' => $d['status'], 'updated_at' => now()]);
         return back()->with('success', 'Статус обновлён.');
     }
@@ -205,6 +220,9 @@ class SalesController extends Controller
         abort_if(in_array($q->status, ['accepted', 'lost'], true), 422, 'По этому предложению уже есть решение.');
         DB::table('quotes')->where('id', $q->id)->update(['status' => $d['answer'], 'answered_at' => now(), 'updated_at' => now(),
             'client_answer' => trim(($d['name'] ?? '') ? $d['name'].': ' : '').($d['text'] ?? '')]);
+        if ($d['answer'] === 'accepted') {
+            try { app(Deal::class)->accept($q->id); } catch (\Throwable $e) { report($e); }   // the client's answer is kept either way
+        }
         // The seller and the owners hear about it in their personal Telegram (if linked).
         $msg = ($d['answer'] === 'accepted' ? "✅ Клиент согласен с КП {$q->number}" : "❓ У клиента вопросы по КП {$q->number}")
             ."\n{$q->client_name} · \${$q->monthly_usd}/мес · \${$q->once_usd} разово"
@@ -222,6 +240,71 @@ class SalesController extends Controller
             'comment' => $q->comment, 'status' => $q->status, 'created_at' => \Illuminate\Support\Carbon::parse($q->created_at)->toIso8601String(),
             'valid_until' => (string) $q->valid_until, 'viewed_at' => $q->viewed_at, 'answered_at' => $q->answered_at, 'client_answer' => $q->client_answer,
             'result' => json_decode($q->result, true), 'terms' => Calculator::settings()['terms'], 'categories' => PriceCatalog::CATEGORIES];
+    }
+
+    /* ---------- deal: client requisites, contract, invoice, commission ---------- */
+
+    public function clientReq(Request $r, int $id)
+    {
+        $q = $this->quote($r, $id);
+        $d = $r->validate(['legal_name' => 'required|string|max:200', 'inn' => 'nullable|string|max:20', 'address' => 'nullable|string|max:300',
+            'bank' => 'nullable|string|max:200', 'mfo' => 'nullable|string|max:10', 'account' => 'nullable|string|max:30',
+            'director' => 'nullable|string|max:120', 'basis' => 'nullable|string|max:120'],
+            ['legal_name.required' => 'Укажите юридическое название клиента.']);
+        DB::table('quotes')->where('id', $q->id)->update(['client_req' => json_encode(array_map(fn ($v) => is_string($v) ? trim($v) : $v, $d), JSON_UNESCAPED_UNICODE), 'updated_at' => now()]);
+        return back()->with('success', 'Реквизиты клиента сохранены.');
+    }
+
+    public function document(Request $r, int $id, string $kind, DealDocs $docs)
+    {
+        $q = $this->quote($r, $id);
+        try { $body = $docs->pdf($kind, $q); }
+        catch (\Throwable $e) { report($e); return back()->with('error', 'Документ не сформирован, попробуйте ещё раз.'); }
+        $name = ($kind === 'contract' ? 'Договор ' : 'Счёт ').($q->contract_no ?: $q->number).' '.$q->client_name.'.pdf';
+        return response($body, 200, ['Content-Type' => 'application/pdf',
+            'Content-Disposition' => "attachment; filename=\"{$kind}.pdf\"; filename*=UTF-8''".rawurlencode($name)]);
+    }
+
+    public function earnings(Request $r)
+    {
+        $u = $this->seller($r);
+        $month = preg_match('/^\d{4}-\d{2}$/', (string) $r->query('month')) ? $r->query('month') : now()->format('Y-m');
+        $from = \Illuminate\Support\Carbon::parse($month.'-01')->startOfMonth();
+        $mine = $u->role === 'sales';
+        $base = DB::table('quotes')->leftJoin('users', 'users.id', '=', 'quotes.user_id')->when($mine, fn ($w) => $w->where('quotes.user_id', $u->id));
+        $deals = (clone $base)->whereNotNull('accepted_at')->whereBetween('accepted_at', [$from, $from->copy()->endOfMonth()])
+            ->orderByDesc('accepted_at')->get(['quotes.id', 'number', 'client_name', 'pcs', 'once_usd', 'monthly_usd', 'result', 'accepted_at', 'commission', 'commission_paid_at', 'users.name as seller', 'quotes.user_id'])
+            ->map(function ($q) {
+                $c = json_decode((string) $q->commission, true) ?? ['total' => 0];
+                $eq = (float) (json_decode($q->result, true)['totals']['equipment'] ?? 0);
+                return ['id' => $q->id, 'number' => $q->number, 'client_name' => $q->client_name, 'pcs' => $q->pcs, 'seller' => $q->seller, 'user_id' => $q->user_id,
+                    'once' => (float) $q->once_usd, 'equipment' => $eq, 'monthly' => (float) $q->monthly_usd, 'accepted_at' => $q->accepted_at,
+                    'commission' => $c, 'paid_at' => $q->commission_paid_at];
+            });
+        // Open quotes: what the seller could earn if they are accepted at today's rates.
+        $open = (clone $base)->whereIn('status', ['sent', 'viewed', 'questions'])->whereDate('valid_until', '>=', now()->subDays(30))
+            ->get(['quotes.id', 'number', 'client_name', 'status', 'result', 'users.name as seller'])
+            ->map(fn ($q) => ['id' => $q->id, 'number' => $q->number, 'client_name' => $q->client_name, 'status' => $q->status, 'seller' => $q->seller,
+                'commission' => Deal::commission(json_decode($q->result, true))['total']]);
+        $sellers = $mine ? [] : $deals->groupBy('user_id')->map(fn ($g) => ['seller' => $g->first()['seller'], 'deals' => $g->count(),
+            'total' => round($g->sum('commission.total'), 2), 'unpaid' => round($g->whereNull('paid_at')->sum('commission.total'), 2)])->values();
+        return Inertia::render('Sales/Earnings', [
+            'month' => $month, 'all' => ! $mine, 'canPay' => $u->role === 'owner', 'pct' => Calculator::settings()['commission'],
+            'deals' => $deals->values(), 'open' => $open->sortByDesc('commission')->values()->take(30), 'sellers' => $sellers,
+            'totals' => ['earned' => round($deals->sum('commission.total'), 2), 'paid' => round($deals->whereNotNull('paid_at')->sum('commission.total'), 2),
+                'unpaid' => round($deals->whereNull('paid_at')->sum('commission.total'), 2), 'pipeline' => round($open->sum('commission'), 2), 'count' => $deals->count()],
+        ]);
+    }
+
+    public function markPaid(Request $r, int $id)
+    {
+        $u = $this->owner($r);
+        $q = DB::table('quotes')->where('id', $id)->first();
+        abort_unless($q && $q->accepted_at, 404);
+        $paid = $r->boolean('paid');
+        DB::table('quotes')->where('id', $id)->update(['commission_paid_at' => $paid ? now() : null]);
+        DB::table('audit_logs')->insert(['actor_id' => $u->id, 'action' => $paid ? 'sales.commission_paid' : 'sales.commission_unpaid', 'subject' => (string) $id]);
+        return back()->with('success', $paid ? 'Комиссия отмечена выплаченной.' : 'Отметка о выплате снята.');
     }
 
     /* ---------- price list (owners) ---------- */
@@ -319,6 +402,25 @@ class SalesController extends Controller
         foreach ($d as $k => $v) DB::table('sales_settings')->upsert([['key' => $k, 'value' => json_encode($v, JSON_UNESCAPED_UNICODE)]], ['key'], ['value']);
         DB::table('price_changes')->insert(['user_id' => $u->id, 'subject' => 'Условия продаж', 'after' => json_encode($d, JSON_UNESCAPED_UNICODE)]);
         return back()->with('success', 'Условия сохранены.');
+    }
+
+    public function saveCompany(Request $r)
+    {
+        $u = $this->owner($r);
+        $d = $r->validate([
+            'commission.works' => 'required|numeric|min:0|max:100', 'commission.equipment' => 'required|numeric|min:0|max:100', 'commission.monthly' => 'required|numeric|min:0|max:300',
+            'company.name' => 'nullable|string|max:200', 'company.inn' => 'nullable|string|max:20', 'company.address' => 'nullable|string|max:300',
+            'company.bank' => 'nullable|string|max:200', 'company.mfo' => 'nullable|string|max:10', 'company.account' => 'nullable|string|max:30',
+            'company.director' => 'nullable|string|max:120', 'company.phone' => 'nullable|string|max:60', 'company.vat_pct' => 'required|numeric|min:0|max:30',
+            'payment.equipment_advance' => 'required|integer|min:0|max:100', 'payment.works_advance' => 'required|integer|min:0|max:100',
+            'payment.rest_days' => 'required|integer|min:0|max:60', 'payment.monthly_day' => 'required|integer|min:1|max:28', 'payment.warranty_days' => 'required|integer|min:0|max:730',
+        ]);
+        foreach (['commission', 'company', 'payment'] as $k) {
+            $v = array_map(fn ($x) => is_string($x) ? trim($x) : $x, $d[$k]);
+            DB::table('sales_settings')->upsert([['key' => $k, 'value' => json_encode($v, JSON_UNESCAPED_UNICODE)]], ['key'], ['value']);
+        }
+        DB::table('price_changes')->insert(['user_id' => $u->id, 'subject' => 'Комиссия, реквизиты и оплата', 'after' => json_encode($d, JSON_UNESCAPED_UNICODE)]);
+        return back()->with('success', 'Сохранено.');
     }
 
     public function refreshRate(Request $r)

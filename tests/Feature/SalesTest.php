@@ -92,7 +92,7 @@ class SalesTest extends TestCase
         $this->actingAs($seller)->post('/sales/quotes', ['client_name' => 'SPOT Gaming', 'pcs' => 50, 'tariff' => 'priority',
             'lines' => [['code' => 'cp_onboarding', 'qty' => 1], ['code' => 'net_point', 'qty' => 5]], 'discount' => 5])->assertRedirect();
         $q = DB::table('quotes')->first();
-        $this->assertSame('КП-'.now()->format('y').'-0001', $q->number);
+        $this->assertSame('КП-'.now()->format('y').'-'.str_pad((string) $q->id, 4, '0', STR_PAD_LEFT), $q->number);
         $this->assertSame(450.0, (float) $q->monthly_usd);                                    // 150 + 6 × 50
         $this->actingAs($seller)->get('/sales/quotes/'.$q->id)->assertOk();
         $this->actingAs($other)->get('/sales/quotes/'.$q->id)->assertNotFound();

@@ -156,6 +156,13 @@ final class PriceCatalog
                 'Клиентам на абонентском обслуживании — скидка 15% на разовые услуги.',
                 'Объём и стоимость работ фиксируем в договоре или акте до начала работ.',
                 'Гарантия на выполненные работы — 30 дней.',
-            ]];
+            ],
+            // Seller's commission on an accepted quote: % of works, % of equipment, % of the first month of service.
+            'commission' => ['works' => 10, 'equipment' => 3, 'monthly' => 50],
+            // Our requisites for contracts and invoices — filled in by the owner on the price page.
+            'company' => ['name' => '', 'inn' => '', 'address' => '', 'bank' => '', 'mfo' => '', 'account' => '', 'director' => '', 'phone' => '', 'vat_pct' => 0],
+            // Payment schedule: equipment and part of the works in advance, the rest after the rollout.
+            'payment' => ['equipment_advance' => 100, 'works_advance' => 50, 'rest_days' => 3, 'monthly_day' => 5, 'warranty_days' => 30],
+        ];
     }
 }

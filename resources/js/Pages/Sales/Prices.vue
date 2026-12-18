@@ -12,7 +12,7 @@ type Tariff = { id: number; code: string; name: string; base_usd: number; per_pc
 const props = defineProps<{ categories: Record<string, string>; items: Item[]; tariffs: Tariff[]; settings: Record<string, any>;
   rate: { rate: number; date: string; source: string }; equipment: Eq[]; kinds: Record<string, string>; history: { subject: string; before: string | null; after: string | null; created_at: string; name: string | null }[] }>();
 
-const tab = ref<'items' | 'equipment' | 'tariffs' | 'terms' | 'history'>('items');
+const tab = ref<'items' | 'equipment' | 'tariffs' | 'terms' | 'company' | 'history'>('items');
 
 /* Equipment: supplier prices typed right in the list */
 const eqPrice = ref<Record<number, string>>(Object.fromEntries(props.equipment.map(i => [i.id, i.price_usd !== null ? String(i.price_usd) : ''])));
@@ -69,6 +69,11 @@ const saveTariff = (id: number) => router.post(`/sales/prices/tariffs/${id}`, { 
 const sf = useForm({ max_discount: props.settings.max_discount, subscriber_pct: props.settings.subscriber_pct, validity_days: props.settings.validity_days,
   visit_credit_usd: props.settings.visit_credit_usd, net_project_free_points: props.settings.net_project_free_points, terms: (props.settings.terms ?? []).join('\n') });
 const saveSettings = () => sf.transform(d => ({ ...d, terms: String(d.terms).split('\n').map(s => s.trim()).filter(Boolean) })).post('/sales/prices/settings', { preserveScroll: true });
+/* Requisites, payment schedule, commission */
+const cf = useForm({ commission: { ...props.settings.commission }, company: { ...props.settings.company }, payment: { ...props.settings.payment } });
+const saveCompany = () => cf.post('/sales/prices/company', { preserveScroll: true });
+const companyFields: [string, string, string][] = [['name', 'Название компании', 'ООО «C+CLUB»'], ['director', 'Директор, Ф. И. О.', ''], ['inn', 'ИНН', '9 цифр'], ['phone', 'Телефон', '+998'],
+  ['address', 'Юридический адрес', ''], ['bank', 'Банк', ''], ['mfo', 'МФО', '5 цифр'], ['account', 'Расчётный счёт', '20 цифр']];
 const when = (s: string) => new Date(s).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const diff = (h: { before: string | null; after: string | null }) => {
   const b = h.before ? JSON.parse(h.before) : null, a = h.after ? JSON.parse(h.after) : null;
@@ -87,7 +92,7 @@ const diff = (h: { before: string | null; after: string | null }) => {
     </header>
 
     <div class="tabs" role="tablist">
-      <button v-for="[k, l] in [['items', 'Услуги'], ['equipment', 'Оборудование'], ['tariffs', 'Тарифы'], ['terms', 'Скидки и условия'], ['history', 'История']]" :key="k" type="button" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="tab = k as any">{{ l }}</button>
+      <button v-for="[k, l] in [['items', 'Услуги'], ['equipment', 'Оборудование'], ['tariffs', 'Тарифы'], ['terms', 'Скидки и условия'], ['company', 'Реквизиты и комиссия'], ['history', 'История']]" :key="k" type="button" role="tab" :aria-selected="tab === k" :class="{ on: tab === k }" @click="tab = k as any">{{ l }}</button>
     </div>
 
     <section v-if="tab === 'items'" class="panel">
@@ -153,6 +158,31 @@ const diff = (h: { before: string | null; after: string | null }) => {
       </div>
       <label>Условия в КП — по строке<textarea v-model="sf.terms" rows="7"></textarea></label>
       <button type="submit" class="button" :disabled="sf.processing">Сохранить условия</button>
+    </form>
+
+    <form v-if="tab === 'company'" class="panel terms" @submit.prevent="saveCompany">
+      <h3>Комиссия продавца</h3>
+      <p class="hint">Начисляется, когда клиент принимает КП, и фиксируется на этот момент.</p>
+      <div class="grid">
+        <label>От работ, %<input v-model.number="cf.commission.works" type="number" min="0" max="100" step="0.5" required /></label>
+        <label>От оборудования, %<input v-model.number="cf.commission.equipment" type="number" min="0" max="100" step="0.5" required /></label>
+        <label>От первого месяца обслуживания, %<input v-model.number="cf.commission.monthly" type="number" min="0" max="300" step="5" required /></label>
+      </div>
+      <h3>Реквизиты компании</h3>
+      <p class="hint">Идут в договор и счёт. Пока не заполнены, документы выходят с пометкой «Черновик».</p>
+      <div class="grid">
+        <label v-for="[k, l, ph] in companyFields" :key="k" :class="{ wide: k === 'name' || k === 'address' || k === 'bank' }">{{ l }}<input v-model="cf.company[k]" :placeholder="ph" /></label>
+        <label>НДС, % (0 — без НДС)<input v-model.number="cf.company.vat_pct" type="number" min="0" max="30" required /></label>
+      </div>
+      <h3>Оплата и гарантия</h3>
+      <div class="grid">
+        <label>Аванс за оборудование, %<input v-model.number="cf.payment.equipment_advance" type="number" min="0" max="100" required /></label>
+        <label>Аванс за работы, %<input v-model.number="cf.payment.works_advance" type="number" min="0" max="100" required /></label>
+        <label>Остаток — дней после акта<input v-model.number="cf.payment.rest_days" type="number" min="0" max="60" required /></label>
+        <label>Абонентка — до какого числа<input v-model.number="cf.payment.monthly_day" type="number" min="1" max="28" required /></label>
+        <label>Гарантия на работы, дней<input v-model.number="cf.payment.warranty_days" type="number" min="0" max="730" required /></label>
+      </div>
+      <button type="submit" class="button" :disabled="cf.processing">Сохранить</button>
     </form>
 
     <section v-if="tab === 'history'" class="panel">
@@ -230,6 +260,7 @@ const diff = (h: { before: string | null; after: string | null }) => {
 .chk.small { font-size:12.5px !important; color:var(--muted) !important }
 .tariffs { display:grid; grid-template-columns:1fr 1fr; gap:14px }
 .tform, .terms, .drawer { display:flex; flex-direction:column; gap:12px }
+.terms h3 { margin:8px 0 -6px; font-size:15px } .terms .hint { margin:0; color:var(--muted); font-size:13px } .terms .grid .wide { grid-column:span 2 }
 .tform label, .terms label, .drawer label { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--muted); font-weight:500 }
 .tform input, .tform textarea, .terms input, .terms textarea, .drawer input, .drawer select, .drawer textarea, .tools select { font:inherit; font-size:14.5px; color:var(--text); background:var(--field); border:1px solid var(--border); border-radius:10px; padding:9px 11px }
 .two { display:grid; grid-template-columns:1fr 1fr; gap:10px } .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:12px }

@@ -110,6 +110,7 @@ final class Calculator
         // Equipment: supplier prices, no discounts; lines without a price are shown «по запросу».
         $eqIn = is_array($in['equipment'] ?? null) ? $in['equipment'] : [];
         $eq = Equipment::price($eqIn['lines'] ?? [], $rate);
+        $eq['checks'] = Equipment::check($eq['lines'], $pcs);
         $eq += ['size' => isset($eqIn['size']) ? (int) $eqIn['size'] : null, 'servers' => isset($eqIn['servers']) ? max(1, (int) $eqIn['servers']) : null];
 
         return [
