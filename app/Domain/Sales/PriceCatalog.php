@@ -11,13 +11,14 @@ final class PriceCatalog
 {
     public const CATEGORIES = [
         'packages' => 'Готовые пакеты',
-        'visit' => 'Выезд и почасовые работы',
-        'network' => 'Монтаж и настройка сети',
+        'network' => 'Сеть: монтаж и настройка',
         'server' => 'Сервер и ПО клуба',
-        'hardware' => 'Апгрейд железа',
-        'updates' => 'Установка обновлений',
-        'repair' => 'Обслуживание и ремонт ПК',
-        'cplus' => 'C+Club, видеонаблюдение и питание',
+        'hardware' => 'Сборка и апгрейд ПК',
+        'cplus' => 'C+Club',
+        'security' => 'Видеонаблюдение и питание',
+        'updates' => 'Обновления',
+        'repair' => 'Ремонт и чистка ПК',
+        'visit' => 'Выезды, аудит и часы',
     ];
 
     public static function tariffs(): array
@@ -56,57 +57,60 @@ final class PriceCatalog
     {
         $vol = [['min' => 20, 'pct' => 15], ['min' => 50, 'pct' => 20]];   // hardware: volume discount
         $rows = [
-            // Пакеты
+            // Готовые пакеты
             ['pkg_seat', 'packages', 'Новое игровое место под ключ', 'место', 35, null, false, null, true, false, false, 'Точка сети, сборка ПК, кабель-менеджмент, подключение к образу и FACEIT'],
             ['pkg_net50', 'packages', 'Сеть клуба на 50 мест', 'клуб', 595, null, false, null, true, false, false, '50 точек, шкаф, 2 патч-панели, 3 управляемых коммутатора, MikroTik, проект'],
             ['pkg_soft50', 'packages', 'Запуск ПО клуба на 50 ПК', 'клуб', 700, null, false, null, true, false, false, 'CCBoot/iCafeCloud, система управления, топ-20 игр, FACEIT на 50 ПК'],
-            // Выезд и часы
-            ['visit_std', 'visit', 'Выезд специалиста по Ташкенту', 'выезд', 50, null, false, null, true, false, false, 'Без тарифа или сверх плановых. Засчитывается, если за визит заказано работ от $100'],
-            ['visit_urgent', 'visit', 'Срочный выезд в течение 2 ч, ночью или в выходные', 'выезд', 80, null, false, null, true, false, false, null],
-            ['visit_region', 'visit', 'Выезд в Ташкентскую область', 'выезд', 80, null, false, null, true, false, false, '+ такси по тарифу агрегатора, не ниже «Комфорт+»'],
-            ['audit_club', 'visit', 'Технический аудит клуба до 30 ПК', 'клуб', 80, null, false, null, true, false, false, 'Сеть, сервер, ПК, отчёт'],
-            ['audit_pc', 'visit', 'Аудит каждого ПК сверх 30', 'ПК', 2, null, false, null, true, false, true, null],
-            ['hours_remote', 'visit', 'Работы сверх тарифа — удалённо', 'час', 10, null, false, null, true, false, false, null],
-            ['hours_onsite', 'visit', 'Работы сверх тарифа — на месте', 'час', 15, null, false, null, true, false, false, null],
-            // Сеть
+            // Сеть: монтаж и настройка
+            ['net_project', 'network', 'Проект сети клуба: схема и смета', 'клуб', 50, null, false, null, true, false, false, 'Бесплатно при заказе монтажа от 20 точек'],
             ['net_point', 'network', 'Монтаж точки сети', 'точка', 7, null, false, null, true, false, true, 'Прокладка кабеля до 15 м, обжим, маркировка, прозвонка'],
             ['net_cable_extra', 'network', 'Кабель сверх 15 м на одну точку', '10 м', 2, null, false, null, true, false, false, null],
             ['net_duct', 'network', 'Монтаж кабель-канала или гофры', 'м', 1, null, false, null, true, false, false, null],
             ['net_rj45', 'network', 'Обжим или переобжим коннектора RJ45', 'шт', 2, null, false, null, true, false, false, null],
             ['net_test', 'network', 'Прозвонка и тест существующей линии', 'линия', 1, null, false, null, true, false, false, null],
-            ['net_cable_mgmt', 'network', 'Кабель-менеджмент игрового места', 'место', 5, null, false, null, true, true, true, 'Укладка, стяжки, органайзер. Для клиентов на тарифе — бесплатно'],
-            ['net_patch', 'network', 'Монтаж и разводка патч-панели на 24 порта', 'шт', 30, null, false, null, true, false, false, null],
             ['net_rack', 'network', 'Монтаж серверного или коммутационного шкафа', 'шт', 50, null, false, null, true, false, false, null],
-            ['net_switch', 'network', 'Установка неуправляемого коммутатора', 'шт', 10, null, false, null, true, false, false, null],
+            ['net_patch', 'network', 'Монтаж и разводка патч-панели на 24 порта', 'шт', 30, null, false, null, true, false, false, null],
             ['net_switch_managed', 'network', 'Установка и настройка управляемого коммутатора', 'шт', 25, null, false, null, true, false, false, null],
-            ['net_router', 'network', 'Настройка роутера: интернет, DHCP, проброс портов', 'шт', 25, null, false, null, true, false, false, null],
+            ['net_switch', 'network', 'Установка неуправляемого коммутатора', 'шт', 10, null, false, null, true, false, false, null],
             ['net_mikrotik', 'network', 'Настройка MikroTik: 2 провайдера, балансировка, QoS для игр', 'шт', 60, null, true, null, true, false, false, null],
+            ['net_router', 'network', 'Настройка роутера: интернет, DHCP, проброс портов', 'шт', 25, null, false, null, true, false, false, null],
             ['net_wifi', 'network', 'Настройка точки доступа Wi-Fi, гостевая сеть', 'шт', 15, null, false, null, true, false, false, null],
-            ['net_project', 'network', 'Проект сети клуба: схема и смета', 'клуб', 50, null, false, null, true, false, false, 'Бесплатно при заказе монтажа от 20 точек'],
+            ['cp_console', 'network', 'Консольная зона: PS5 и сеть', 'место', 10, null, false, null, true, false, false, null],
             ['net_diag', 'network', 'Диагностика сети при высоком пинге, сопровождение обращения к провайдеру', 'клуб', 20, null, false, null, true, false, false, null],
-            // Сервер и ПО
+            // Сервер и ПО клуба
             ['srv_diskless', 'server', 'Бездисковая система CCBoot или iCafeCloud под ключ', 'клуб до 50 ПК', 400, null, true, null, true, false, false, 'Сервер, образ, загрузка клиентов'],
             ['srv_diskless_pc', 'server', 'Подключение каждого ПК сверх 50', 'ПК', 3, null, false, null, true, false, true, null],
-            ['srv_mgmt', 'server', 'Установка системы управления: SmartShell, Senet, LANGAME, iCafeMenu', 'клуб', 100, null, false, null, true, false, false, null],
             ['srv_image', 'server', 'Новый образ Windows: драйверы, оптимизация, античиты', 'образ', 50, null, false, null, true, false, false, null],
-            ['srv_game', 'server', 'Установка одной игры на сервер', 'игра', 3, null, false, null, true, false, false, null],
+            ['srv_mgmt', 'server', 'Установка системы управления: SmartShell, Senet, LANGAME, iCafeMenu', 'клуб', 100, null, false, null, true, false, false, null],
             ['srv_top20', 'server', 'Стартовый пакет топ-20 игр', 'пакет', 50, null, false, null, true, false, false, 'CS2, Dota 2, Valorant, PUBG и др.'],
+            ['srv_game', 'server', 'Установка одной игры на сервер', 'игра', 3, null, false, null, true, false, false, null],
             ['srv_faceit', 'server', 'Настройка FACEIT, Vanguard, TPM 2.0, Secure Boot', 'ПК', 3, null, false, null, true, false, true, null],
             ['srv_inputlag', 'server', 'Устранение input lag и микрофризов с тестами до/после', 'ПК', 8, null, false, null, true, false, true, null],
             ['srv_backup', 'server', 'Настройка резервного копирования сервера', 'сервер', 40, null, false, null, true, false, false, null],
             ['srv_restore', 'server', 'Восстановление сервера после сбоя', 'сервер', 80, null, true, null, true, false, false, null],
-            // Железо
+            // Сборка и апгрейд ПК
             ['hw_select', 'hardware', 'Подбор совместимых комплектующих под бюджет', 'клуб', 20, null, false, null, true, false, false, 'Бесплатно, если комплектующие ставим мы'],
+            ['hw_new_pc', 'hardware', 'Сборка нового ПК с кабель-менеджментом', 'ПК', 20, null, false, $vol, true, false, true, null],
+            ['net_cable_mgmt', 'hardware', 'Кабель-менеджмент игрового места', 'место', 5, null, false, null, true, true, true, 'Укладка, стяжки, органайзер. Для клиентов на тарифе — бесплатно'],
             ['hw_ram_ssd', 'hardware', 'Замена ОЗУ или SSD', 'ПК', 3, null, false, $vol, true, false, true, null],
             ['hw_gpu', 'hardware', 'Замена видеокарты', 'ПК', 5, null, false, $vol, true, false, true, null],
-            ['hw_bios', 'hardware', 'Обновление BIOS', 'ПК', 3, null, false, $vol, true, false, true, null],
             ['hw_cpu', 'hardware', 'Замена процессора с термопастой', 'ПК', 8, null, false, $vol, true, false, true, null],
             ['hw_cooler', 'hardware', 'Замена кулера или СЖО', 'ПК', 8, null, false, $vol, true, false, true, null],
             ['hw_psu', 'hardware', 'Замена блока питания', 'ПК', 8, null, false, $vol, true, false, true, null],
-            ['hw_case', 'hardware', 'Перенос ПК в новый корпус', 'ПК', 12, null, false, $vol, true, false, true, null],
             ['hw_mobo', 'hardware', 'Замена материнской платы (полная пересборка)', 'ПК', 15, null, false, $vol, true, false, true, null],
-            ['hw_new_pc', 'hardware', 'Сборка нового ПК с кабель-менеджментом', 'ПК', 20, null, false, $vol, true, false, true, null],
-            // Обновления (на тарифе — входят в абонентку)
+            ['hw_case', 'hardware', 'Перенос ПК в новый корпус', 'ПК', 12, null, false, $vol, true, false, true, null],
+            ['hw_bios', 'hardware', 'Обновление BIOS', 'ПК', 3, null, false, $vol, true, false, true, null],
+            ['cp_relocation', 'hardware', 'Переезд клуба: демонтаж и монтаж игрового места', 'место', 8, null, false, null, true, false, true, null],
+            // C+Club
+            ['cp_onboarding', 'cplus', 'Внедрение C+Club', 'клуб', 100, null, false, null, true, true, false, 'Паспорт оборудования, iCafeCloud, Telegram-группа клуба, обучение админов. На тарифе — бесплатно'],
+            ['cp_steam_auto', 'cplus', 'Автообновление игр на сервере', 'сервер', 30, null, false, null, true, false, false, 'Скрипт C+Club, SteamCMD, лаунчеры Riot, Lesta, Wargaming'],
+            ['cp_snmp', 'cplus', 'Мониторинг коммутаторов (SNMP)', 'клуб', 40, null, false, null, true, false, false, 'Сборщик, карта портов, ПК → порт коммутатора'],
+            ['cp_training', 'cplus', 'Обучение администраторов клуба', 'час', 10, null, false, null, true, false, false, null],
+            // Видеонаблюдение и питание
+            ['cp_camera', 'security', 'Монтаж IP-камеры', 'шт', 10, null, false, null, true, false, false, null],
+            ['cp_nvr', 'security', 'Настройка видеорегистратора', 'шт', 30, null, false, null, true, false, false, null],
+            ['cp_ups', 'security', 'Установка ИБП для сервера и сети', 'шт', 15, null, false, null, true, false, false, null],
+            // Обновления
             ['upd_games', 'updates', 'Обновление игр и лаунчеров на сервере', 'сеанс до 2 ч', 20, null, false, null, true, true, false, null],
             ['upd_faceit', 'updates', 'Обновление FACEIT и античитов через Super Client', 'клуб', 10, null, false, null, true, true, false, null],
             ['upd_nvidia', 'updates', 'Обновление драйверов NVIDIA в образе с проверкой', 'образ', 20, null, false, null, true, true, false, null],
@@ -114,24 +118,22 @@ final class PriceCatalog
             ['upd_system', 'updates', 'Обновление CCBoot, iCafeCloud или системы управления', 'система', 20, null, false, null, true, true, false, null],
             ['upd_firmware', 'updates', 'Прошивка BIOS/UEFI сервера, коммутатора, серверного NVMe', 'устройство', 10, null, false, null, true, true, false, null],
             ['upd_cache', 'updates', 'Очистка кеша и временных файлов сервера', 'сервер', 10, null, false, null, true, true, false, null],
-            // Ремонт ПК — цены в сумах, своя цена от 10 штук
+            // Ремонт и чистка ПК
             ['rep_diag', 'repair', 'Диагностика ПК', 'ПК', null, 70000, false, [['min' => 10, 'uzs' => 50000]], true, false, true, null],
-            ['rep_windows', 'repair', 'Установка Windows с драйверами на локальный диск', 'ПК', null, 180000, false, [['min' => 10, 'uzs' => 120000]], true, false, true, null],
             ['rep_cleaning', 'repair', 'Чистка от пыли и замена термопасты', 'ПК', null, 180000, false, [['min' => 10, 'uzs' => 140000]], true, false, true, null],
             ['rep_gpu', 'repair', 'Обслуживание видеокарты: чистка, паста, термопрокладки', 'шт', null, 600000, false, [['min' => 10, 'uzs' => 400000]], true, false, false, null],
+            ['rep_windows', 'repair', 'Установка Windows с драйверами на локальный диск', 'ПК', null, 180000, false, [['min' => 10, 'uzs' => 120000]], true, false, true, null],
             ['rep_periph', 'repair', 'Чистка и диагностика периферии: мышь, клавиатура, наушники', 'комплект', null, 40000, false, [['min' => 10, 'uzs' => 35000]], true, false, true, null],
             ['rep_periph_fix', 'repair', 'Мелкий ремонт периферии: кабель, разъём, свитч', 'шт', null, 100000, true, [['min' => 10, 'uzs' => 80000]], true, false, false, null],
             ['rep_electronics', 'repair', 'Ремонт у электронщика: плата, видеокарта, БП', 'шт', null, 100000, true, null, false, false, false, 'Цена мастера + 100 000 сум за доставку и контроль'],
-            // Новое: C+Club, камеры, питание
-            ['cp_onboarding', 'cplus', 'Внедрение C+Club', 'клуб', 100, null, false, null, true, true, false, 'Паспорт оборудования, iCafeCloud, Telegram-группа клуба, обучение админов. На тарифе — бесплатно'],
-            ['cp_steam_auto', 'cplus', 'Автообновление игр на сервере', 'сервер', 30, null, false, null, true, false, false, 'Скрипт C+Club, SteamCMD, лаунчеры Riot, Lesta, Wargaming'],
-            ['cp_snmp', 'cplus', 'Мониторинг коммутаторов (SNMP)', 'клуб', 40, null, false, null, true, false, false, 'Сборщик, карта портов, ПК → порт коммутатора'],
-            ['cp_training', 'cplus', 'Обучение администраторов клуба', 'час', 10, null, false, null, true, false, false, null],
-            ['cp_camera', 'cplus', 'Монтаж IP-камеры', 'шт', 10, null, false, null, true, false, false, null],
-            ['cp_nvr', 'cplus', 'Настройка видеорегистратора', 'шт', 30, null, false, null, true, false, false, null],
-            ['cp_ups', 'cplus', 'Установка ИБП для сервера и сети', 'шт', 15, null, false, null, true, false, false, null],
-            ['cp_console', 'cplus', 'Консольная зона: PS5 и сеть', 'место', 10, null, false, null, true, false, false, null],
-            ['cp_relocation', 'cplus', 'Переезд клуба: демонтаж и монтаж игрового места', 'место', 8, null, false, null, true, false, true, null],
+            // Выезды, аудит и часы
+            ['visit_std', 'visit', 'Выезд специалиста по Ташкенту', 'выезд', 50, null, false, null, true, false, false, 'Без тарифа или сверх плановых. Засчитывается, если за визит заказано работ от $100'],
+            ['visit_urgent', 'visit', 'Срочный выезд в течение 2 ч, ночью или в выходные', 'выезд', 80, null, false, null, true, false, false, null],
+            ['visit_region', 'visit', 'Выезд в Ташкентскую область', 'выезд', 80, null, false, null, true, false, false, '+ такси по тарифу агрегатора, не ниже «Комфорт+»'],
+            ['audit_club', 'visit', 'Технический аудит клуба до 30 ПК', 'клуб', 80, null, false, null, true, false, false, 'Сеть, сервер, ПК, отчёт'],
+            ['audit_pc', 'visit', 'Аудит каждого ПК сверх 30', 'ПК', 2, null, false, null, true, false, true, null],
+            ['hours_remote', 'visit', 'Работы сверх тарифа — удалённо', 'час', 10, null, false, null, true, false, false, null],
+            ['hours_onsite', 'visit', 'Работы сверх тарифа — на месте', 'час', 15, null, false, null, true, false, false, null],
         ];
         $sort = 0;
         return array_map(function ($r) use (&$sort) {

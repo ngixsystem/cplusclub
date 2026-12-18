@@ -118,7 +118,7 @@ final class Equipment
             [$code, $n] = $tb <= 1.8 ? ['nvme_2tb', 1] : ['nvme_4tb', max(1, (int) ceil($tb / 3.6))];
             $wb = array_filter($server, fn ($q, $c) => str_starts_with($c, 'nvme_wb') || $c === 'nvme_save_2tb', ARRAY_FILTER_USE_BOTH);
             $server = array_diff_key($server, $wb) + [$code => $n] + $wb;
-            $gameNote = "Игр: {$games} — примерно {$tb} ТБ с запасом на обновления → ".($n > 1 ? "{$n} × " : '').($code === 'nvme_2tb' ? 'NVMe 2 ТБ' : 'NVMe 4 ТБ').' под игры.';
+            $gameNote = "Игры: {$games} шт. ≈ {$tb} ТБ → ".($n > 1 ? "{$n} × " : '').($code === 'nvme_2tb' ? 'NVMe 2 ТБ' : 'NVMe 4 ТБ').'.';
         }
         $server += ['nic_x710' => 1, 'case_4u' => 1, 'psu_850' => 1];
         $ram = ['ram_16' => 16, 'ram_32' => 32, 'ram_48' => 48];
@@ -147,17 +147,16 @@ final class Equipment
             ['code' => 'net_rack', 'qty' => 1], ['code' => 'net_patch', 'qty' => $panels], ['code' => 'cp_ups', 'qty' => $big ? 2 : 1], ['code' => 'hw_new_pc', 'qty' => $servers]];
         if ($pcs > 50) $works[] = ['code' => 'srv_diskless_pc', 'qty' => $pcs - 50];
 
+        $wbN = $server[$size <= 50 ? 'nvme_wb_500' : 'nvme_wb_1tb'];
         $notes = [
-            "Сборка по рекомендациям CCBoot: {$ramGb} ГБ DDR5, отдельные SSD под систему, образ, игры и writeback".($size >= 150 ? ', диск под сохранения' : '').'.',
-            "Writeback — {$server[$size <= 50 ? 'nvme_wb_500' : 'nvme_wb_1tb']} отдельных диска без RAID: CCBoot сам распределяет нагрузку. Нужно слотов M.2 на плате: {$m2}.",
-            'Сетевая карта 10G — в слот PCIE_1 (x16); '.($tenG > 1 ? 'больше 50 ПК — к коммутатору идут оба порта 10G.' : 'к коммутатору идёт один порт 10G.'),
-            "Точек сети сейчас: {$points} (ПК + 10% запаса + касса, админ, камеры) — кабель: {$spools} бухт по 305 м.",
-            $core ? 'Коммутатор ядра соединяет сервер, коммутаторы доступа и роутер по 10G.' : 'Сервер и роутер подключаются к коммутатору по 10G.',
+            "Сервер по CCBoot: {$ramGb} ГБ DDR5, writeback — {$wbN} × NVMe без RAID, слотов M.2 на плате: {$m2}.",
+            '10G: '.($tenG > 1 ? 'оба порта' : 'один порт').' сетевой карты в коммутатор'.($core ? ' ядра' : '').', карта — в слот PCIE_1.',
+            "Точек сети: {$points} (ПК + 10% + касса, админ, камеры), кабель — {$spools} бухт. по 305 м.",
         ];
         if ($gameNote) $notes[] = $gameNote;
-        if ($target > $pcs) $notes[] = "Сервер, коммутаторы, роутер и шкаф — с запасом на расширение до {$target} ПК (портов {$ports}); точки сети и кабель — на {$pcs} ПК сейчас.";
-        if ($big) $notes[] = 'Один сервер тянет до 200 ПК. Для резерва можно добавить второй такой же сервер.';
-        if ($target > 200) $notes[] = 'Для клубов больше 200 ПК нужен отдельный проект — сборка показана для 200.';
+        if ($target > $pcs) $notes[] = "Сервер, коммутаторы, роутер и шкаф — с запасом до {$target} ПК, точки и кабель — на {$pcs} ПК.";
+        if ($big) $notes[] = 'Один сервер тянет до 200 ПК; второй — только как резерв.';
+        if ($target > 200) $notes[] = 'Больше 200 ПК — отдельный проект, сборка показана для 200.';
 
         return ['size' => $size, 'pcs' => $pcs, 'target' => $target, 'games' => $games, 'servers' => $servers, 'ports' => $ports, 'points' => $points,
             'lines' => $lines, 'works' => $works, 'notes' => $notes];

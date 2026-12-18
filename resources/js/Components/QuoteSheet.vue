@@ -39,15 +39,20 @@ const d = (s: string) => new Date(s).toLocaleDateString('ru-RU', { day: 'numeric
       <div class="s-meta"><b>{{ quote.number }}</b><span>от {{ d(quote.created_at) }}</span><span>действует до {{ d(quote.valid_until) }}</span></div>
     </header>
 
-    <section v-if="r.tariff" class="s-tariff">
-      <div class="st-price"><span>Абонентское обслуживание · «{{ r.tariff.name }}»</span><b>{{ usd(t.monthly) }}<small>/мес</small></b>
-        <em>≈ {{ uzs(t.monthly_uzs) }} · {{ usd(r.tariff.base_usd) }} за клуб + {{ usd(r.tariff.per_pc_usd) }} × {{ r.pcs }} ПК</em>
-        <em v-if="t.monthly_off" class="ok">скидка {{ r.discount }}%: −{{ usd(t.monthly_off) }}</em></div>
-      <ul><li v-for="f in r.tariff.features" :key="f"><Check aria-hidden="true" />{{ f }}</li></ul>
+    <section v-if="eq && eq.lines.length" class="s-works">
+      <h2>Оборудование<template v-if="eq.size"> · сборка на {{ eq.size }} ПК</template></h2>
+      <div v-for="g in eqGroups" :key="g.key" class="s-grp">
+        <h3>{{ g.title }}<template v-if="g.key === 'server' && (eq.servers ?? 1) > 1"> × {{ eq.servers }}</template></h3>
+        <div v-for="l in g.lines" :key="g.key + l.code" class="s-line">
+          <div class="sl-name">{{ l.brand !== '—' ? l.brand + ' ' : '' }}{{ l.model }}<small v-if="l.specs">{{ l.specs }}</small></div>
+          <div class="sl-qty">{{ l.qty }} шт<template v-if="l.unit_price"> × {{ usd(l.unit_price) }}</template></div>
+          <div class="sl-sum"><template v-if="l.sum_usd !== null">{{ usd(l.sum_usd) }}</template><span v-else class="ask">по запросу</span></div>
+        </div>
+      </div>
     </section>
 
     <section v-if="r.lines.length" class="s-works">
-      <h2>Разовые работы</h2>
+      <h2>Работы и услуги</h2>
       <div v-for="g in groups" :key="g.key" class="s-grp">
         <h3>{{ g.title }}</h3>
         <div v-for="l in g.lines" :key="l.code" class="s-line">
@@ -63,22 +68,17 @@ const d = (s: string) => new Date(s).toLocaleDateString('ru-RU', { day: 'numeric
       <div v-if="t.once_seller_off" class="s-line off"><div class="sl-name">Скидка {{ r.discount }}%</div><div></div><div class="sl-sum">−{{ usd(t.once_seller_off) }}</div></div>
     </section>
 
-    <section v-if="eq && eq.lines.length" class="s-works">
-      <h2>Оборудование<template v-if="eq.size"> · сборка на {{ eq.size }} ПК</template></h2>
-      <div v-for="g in eqGroups" :key="g.key" class="s-grp">
-        <h3>{{ g.title }}<template v-if="g.key === 'server' && (eq.servers ?? 1) > 1"> × {{ eq.servers }}</template></h3>
-        <div v-for="l in g.lines" :key="g.key + l.code" class="s-line">
-          <div class="sl-name">{{ l.brand !== '—' ? l.brand + ' ' : '' }}{{ l.model }}<small v-if="l.specs">{{ l.specs }}</small></div>
-          <div class="sl-qty">{{ l.qty }} шт<template v-if="l.unit_price"> × {{ usd(l.unit_price) }}</template></div>
-          <div class="sl-sum"><template v-if="l.sum_usd !== null">{{ usd(l.sum_usd) }}</template><span v-else class="ask">по запросу</span></div>
-        </div>
-      </div>
+    <section v-if="r.tariff" class="s-tariff">
+      <div class="st-price"><span>Абонентское обслуживание · «{{ r.tariff.name }}»</span><b>{{ usd(t.monthly) }}<small>/мес</small></b>
+        <em>≈ {{ uzs(t.monthly_uzs) }} · {{ usd(r.tariff.base_usd) }} за клуб + {{ usd(r.tariff.per_pc_usd) }} × {{ r.pcs }} ПК</em>
+        <em v-if="t.monthly_off" class="ok">скидка {{ r.discount }}%: −{{ usd(t.monthly_off) }}</em></div>
+      <ul><li v-for="f in r.tariff.features" :key="f"><Check aria-hidden="true" />{{ f }}</li></ul>
     </section>
 
     <section class="s-totals">
-      <div v-if="r.tariff"><span>Каждый месяц</span><b>{{ usd(t.monthly) }}</b><small>≈ {{ uzs(t.monthly_uzs) }}</small></div>
       <div v-if="eq && eq.lines.length"><span>Оборудование</span><b>{{ usd(t.equipment ?? 0) }}</b><small>≈ {{ uzs(t.equipment_uzs ?? 0) }}<template v-if="t.equipment_missing"> · {{ t.equipment_missing }} поз. по запросу</template></small></div>
       <div v-if="r.lines.length"><span>Работы{{ t.has_from ? ', от' : '' }}</span><b>{{ usd(t.once) }}</b><small>≈ {{ uzs(t.once_uzs) }}</small></div>
+      <div v-if="r.tariff"><span>Каждый месяц</span><b>{{ usd(t.monthly) }}</b><small>≈ {{ uzs(t.monthly_uzs) }}</small></div>
       <div class="first"><span>Первый платёж</span><b>{{ usd(t.first) }}</b><small>≈ {{ uzs(t.first_uzs) }}</small></div>
     </section>
     <p v-if="t.saved > 0" class="s-saved"><Sparkles aria-hidden="true" />Ваша выгода по предложению — {{ usd(t.saved) }}</p>

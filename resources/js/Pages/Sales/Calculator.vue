@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import { Car, Check, ChevronDown, HardDrive, Info, Cpu, FileText, LayoutGrid, ListChecks, Minus, Network, Package, Plus, RefreshCw, Search, Server, ShieldCheck, Sparkles, Wrench, X } from 'lucide-vue-next';
+import { Car, Cctv, Check, ChevronDown, HardDrive, Info, Cpu, FileText, LayoutGrid, ListChecks, Minus, Network, Package, Plus, RefreshCw, Search, Server, ShieldCheck, Sparkles, Wrench, X } from 'lucide-vue-next';
 import Shell from '../../Layouts/Shell.vue';
 import QuickStart, { type QuickResult } from '../../Components/QuickStart.vue';
 
@@ -91,8 +91,8 @@ const monthlyOf = (t: Tariff) => t.base_usd + Math.max(0, pcs.value || 0) * t.pe
 const recommended = computed(() => (pcs.value || 0) >= 60 ? 'priority' : 'service');
 
 /* ---------- catalog ---------- */
-const cat = ref<string>('all');
-const catIcons: Record<string, unknown> = { packages: Package, visit: Car, network: Network, server: Server, hardware: Cpu, updates: RefreshCw, repair: Wrench, cplus: ShieldCheck };
+const cat = ref<string>(Object.keys(qty).length ? 'picked' : Object.keys(props.categories)[0] ?? 'all');
+const catIcons: Record<string, unknown> = { packages: Package, visit: Car, network: Network, server: Server, hardware: Cpu, updates: RefreshCw, repair: Wrench, cplus: ShieldCheck, security: Cctv };
 const totalIn = (c: string) => props.catalog.filter(i => i.category === c).length;
 function pickCat(c: string) {
   cat.value = c;
@@ -105,7 +105,7 @@ const selectedCount = computed(() => Object.values(qty).filter(v => v > 0).lengt
 const countIn = (c: string) => props.catalog.filter(i => i.category === c && (qty[i.code] ?? 0) > 0).length;
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase();
-  return props.catalog.filter(i => (cat.value === 'all' || (cat.value === 'picked' ? (qty[i.code] ?? 0) > 0 : i.category === cat.value))
+  return props.catalog.filter(i => (q || cat.value === 'all' || (cat.value === 'picked' ? (qty[i.code] ?? 0) > 0 : i.category === cat.value))
     && (!q || nameOf(i).toLowerCase().includes(q) || (noteOf(i) ?? '').toLowerCase().includes(q)));
 });
 const grouped = computed(() => {
@@ -222,81 +222,11 @@ function reset() {
           </div>
         </section>
 
-        <!-- 2. Tariff -->
-        <section class="card">
-          <h2><span class="num">2</span>Абонентское обслуживание</h2>
-          <div class="tariffs">
-            <button v-for="tr in tariffs" :key="tr.code" type="button" class="tariff" :class="{ on: tariff === tr.code }" :aria-pressed="tariff === tr.code" @click="tariff = tr.code">
-              <span v-if="recommended === tr.code" class="reco"><Sparkles aria-hidden="true" />Подходит для {{ pcs }} ПК</span>
-              <span class="t-name">{{ tr.name }}<i class="radio"><Check v-if="tariff === tr.code" aria-hidden="true" /></i></span>
-              <span class="t-price">{{ usd(monthlyOf(tr)) }}<small>/мес</small></span>
-              <span class="t-uzs">≈ {{ uzs(toUzs(monthlyOf(tr))) }}</span>
-              <span class="t-formula">{{ usd(tr.base_usd) }} за клуб + {{ usd(tr.per_pc_usd) }} × {{ pcs || 0 }} ПК</span>
-              <ul><li v-for="f in tr.features" :key="f"><Check aria-hidden="true" />{{ f }}</li></ul>
-            </button>
-            <button type="button" class="tariff none" :class="{ on: tariff === null }" :aria-pressed="tariff === null" @click="tariff = null">
-              <span class="t-name">Без абонентки<i class="radio"><Check v-if="tariff === null" aria-hidden="true" /></i></span>
-              <span class="t-price">$0<small>/мес</small></span>
-              <span class="t-formula">Только разовые работы по прайсу, без скидки {{ subscriberPct }}% и без бесплатных обновлений.</span>
-            </button>
-          </div>
-        </section>
-
-        <!-- 3. Services -->
-        <section ref="svcTop" class="card svc-card">
-          <h2><span class="num">3</span>Разовые работы<span v-if="selectedCount" class="pill">{{ selectedCount }}</span></h2>
-          <div class="svc-layout">
-            <nav class="side" aria-label="Категории услуг">
-              <button type="button" class="side-item" :class="{ on: cat === 'all' }" :aria-current="cat === 'all'" @click="pickCat('all')">
-                <LayoutGrid aria-hidden="true" /><span>Все услуги</span><em>{{ catalog.length }}</em>
-              </button>
-              <button type="button" class="side-item picked" :class="{ on: cat === 'picked' }" :disabled="!selectedCount" :aria-current="cat === 'picked'" @click="pickCat('picked')">
-                <ListChecks aria-hidden="true" /><span>Выбрано</span><b v-if="selectedCount">{{ selectedCount }}</b><em v-else>0</em>
-              </button>
-              <span class="side-sep" aria-hidden="true"></span>
-              <button v-for="(title, k) in categories" :key="k" type="button" class="side-item" :class="{ on: cat === k }" :aria-current="cat === k" @click="pickCat(String(k))">
-                <component :is="catIcons[String(k)] ?? Package" aria-hidden="true" /><span>{{ title }}</span>
-                <b v-if="countIn(String(k))">{{ countIn(String(k)) }}</b><em v-else>{{ totalIn(String(k)) }}</em>
-              </button>
-            </nav>
-            <div class="svc-body">
-              <label class="search"><Search aria-hidden="true" /><input v-model="query" type="search" placeholder="Найти услугу: точка сети, MikroTik, чистка…" aria-label="Найти услугу" /><button v-if="query" type="button" class="clear" aria-label="Очистить" @click="query = ''"><X aria-hidden="true" /></button></label>
-              <p v-if="!grouped.length" class="empty">{{ cat === 'picked' ? 'Пока ничего не выбрано.' : 'Ничего не найдено. Попробуйте другое слово.' }}</p>
-              <div v-for="g in grouped" :key="g.key" class="grp">
-                <h3>{{ g.title }}</h3>
-                <ul>
-                  <li v-for="i in g.items" :key="i.code" class="svc" :class="{ picked: (qty[i.code] ?? 0) > 0 }">
-                    <div class="svc-main">
-                      <b>{{ nameOf(i) }}</b>
-                      <small v-if="noteOf(i)">{{ noteOf(i) }}</small>
-                      <span v-if="i.free_with_tariff || volumeHint(i)" class="tags">
-                        <span v-if="i.free_with_tariff" class="tag ok">на тарифе бесплатно</span>
-                        <span v-if="volumeHint(i)" class="tag">{{ volumeHint(i) }}</span>
-                      </span>
-                    </div>
-                    <div class="svc-price"><b>{{ i.from ? 'от ' : '' }}{{ priceOf(i) }}</b><small>за {{ i.unit }}</small></div>
-                    <div class="svc-qty">
-                      <button v-if="!(qty[i.code] > 0)" type="button" class="add" @click="add(i)"><Plus aria-hidden="true" />Добавить</button>
-                      <template v-else>
-                        <div class="stepper">
-                          <button type="button" aria-label="Меньше" @click="step(i, -1)"><Minus aria-hidden="true" /></button>
-                          <input :value="qty[i.code]" type="number" min="0" step="1" inputmode="decimal" :aria-label="'Количество: ' + nameOf(i)" @change="setQty(i.code, Number(($event.target as HTMLInputElement).value))" />
-                          <button type="button" aria-label="Больше" @click="step(i, 1)"><Plus aria-hidden="true" /></button>
-                        </div>
-                        <button v-if="i.per_pc && autoQty(i) > 0 && qty[i.code] !== autoQty(i)" type="button" class="all-pc" @click="setQty(i.code, autoQty(i))">{{ OVER[i.code] ? `на ${autoQty(i)} ПК сверх ${OVER[i.code]}` : `на все ${pcs} ПК` }}</button>
-                      </template>
-                    </div>
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </section>
-        <!-- 4. Equipment -->
+        <!-- 2. Equipment -->
         <section class="card eq-card">
-          <h2><span class="num">4</span>Серверное и сетевое оборудование<span v-if="eq.on && eq.servers" class="pill dark">{{ eq.servers }} {{ eq.servers > 1 ? 'сервера' : 'сервер' }}</span></h2>
+          <h2><span class="num">2</span>Оборудование: сервер и сеть<span v-if="eq.on && eq.servers" class="pill dark">{{ eq.servers }} {{ eq.servers > 1 ? 'сервера' : 'сервер' }}</span></h2>
           <div v-if="!eq.on" class="eq-empty">
-            <div class="eq-hero"><HardDrive aria-hidden="true" /><div><b>Подберём оборудование под клуб</b><p>Сервер по рекомендациям CCBoot на игровых комплектующих (MSI Z890, Intel Core Ultra, DDR5), коммутаторы Pixietech, роутер MikroTik, стойку и ИБП — готовой сборкой, которую можно поменять.</p></div></div>
+            <div class="eq-hero"><HardDrive aria-hidden="true" /><div><b>Подберём оборудование под клуб</b><p>Готовая сборка по CCBoot: сервер на MSI Z890 и Intel Core Ultra, Pixietech, MikroTik, шкаф и ИБП. Выберите размер — любую позицию можно заменить.</p></div></div>
             <div class="eq-sizes">
               <button v-for="n in sizes" :key="n" type="button" class="size" :class="{ reco: n === sizeFor }" :disabled="eq.loading" @click="loadPreset(n)"><b>{{ n }}</b><span>ПК</span><em v-if="n === sizeFor">для {{ pcs }} ПК</em></button>
             </div>
@@ -336,10 +266,81 @@ function reset() {
             </div>
             <div class="eq-foot">
               <button v-if="eq.works.length && !eq.worksAdded" type="button" class="add" @click="addWorks"><Plus aria-hidden="true" />Добавить монтаж и настройку в работы</button>
-              <span v-else-if="eq.worksAdded" class="ok"><Check aria-hidden="true" />Монтаж и настройка добавлены в «Разовые работы»</span>
+              <span v-else-if="eq.worksAdded" class="ok"><Check aria-hidden="true" />Монтаж и настройка добавлены в «Работы и услуги»</span>
               <span class="eq-total">Оборудование: <b>{{ result ? usd(result.equipment.total) : '—' }}</b><small v-if="result?.equipment.missing">+ {{ result.equipment.missing }} поз. по запросу</small></span>
             </div>
           </template>
+        </section>
+
+        <!-- 3. Works -->
+        <section ref="svcTop" class="card svc-card">
+          <h2><span class="num">3</span>Работы и услуги<span v-if="selectedCount" class="pill">{{ selectedCount }}</span></h2>
+          <div class="svc-layout">
+            <nav class="side" aria-label="Категории услуг">
+              <button type="button" class="side-item" :class="{ on: cat === 'all' }" :aria-current="cat === 'all'" @click="pickCat('all')">
+                <LayoutGrid aria-hidden="true" /><span>Все услуги</span><em>{{ catalog.length }}</em>
+              </button>
+              <button type="button" class="side-item picked" :class="{ on: cat === 'picked' }" :disabled="!selectedCount" :aria-current="cat === 'picked'" @click="pickCat('picked')">
+                <ListChecks aria-hidden="true" /><span>Выбрано</span><b v-if="selectedCount">{{ selectedCount }}</b><em v-else>0</em>
+              </button>
+              <span class="side-sep" aria-hidden="true"></span>
+              <button v-for="(title, k) in categories" :key="k" type="button" class="side-item" :class="{ on: cat === k }" :aria-current="cat === k" @click="pickCat(String(k))">
+                <component :is="catIcons[String(k)] ?? Package" aria-hidden="true" /><span>{{ title }}</span>
+                <b v-if="countIn(String(k))">{{ countIn(String(k)) }}</b><em v-else>{{ totalIn(String(k)) }}</em>
+              </button>
+            </nav>
+            <div class="svc-body">
+              <label class="search"><Search aria-hidden="true" /><input v-model="query" type="search" placeholder="Найти услугу: точка сети, MikroTik, чистка…" aria-label="Найти услугу" /><button v-if="query" type="button" class="clear" aria-label="Очистить" @click="query = ''"><X aria-hidden="true" /></button></label>
+              <p v-if="!grouped.length" class="empty">{{ cat === 'picked' ? 'Пока ничего не выбрано.' : 'Ничего не найдено. Попробуйте другое слово.' }}</p>
+              <div v-for="g in grouped" :key="g.key" class="grp">
+                <h3>{{ g.title }}</h3>
+                <ul>
+                  <li v-for="i in g.items" :key="i.code" class="svc" :class="{ picked: (qty[i.code] ?? 0) > 0 }">
+                    <div class="svc-main">
+                      <b>{{ nameOf(i) }}</b>
+                      <small v-if="noteOf(i)">{{ noteOf(i) }}</small>
+                      <span v-if="i.free_with_tariff || volumeHint(i)" class="tags">
+                        <span v-if="i.free_with_tariff" class="tag ok">на тарифе бесплатно</span>
+                        <span v-if="volumeHint(i)" class="tag">{{ volumeHint(i) }}</span>
+                      </span>
+                    </div>
+                    <div class="svc-price"><b>{{ i.from ? 'от ' : '' }}{{ priceOf(i) }}</b><small>за {{ i.unit }}</small></div>
+                    <div class="svc-qty">
+                      <button v-if="!(qty[i.code] > 0)" type="button" class="add icon-add" :aria-label="'Добавить: ' + nameOf(i)" title="Добавить" @click="add(i)"><Plus aria-hidden="true" /></button>
+                      <template v-else>
+                        <div class="stepper">
+                          <button type="button" aria-label="Меньше" @click="step(i, -1)"><Minus aria-hidden="true" /></button>
+                          <input :value="qty[i.code]" type="number" min="0" step="1" inputmode="decimal" :aria-label="'Количество: ' + nameOf(i)" @change="setQty(i.code, Number(($event.target as HTMLInputElement).value))" />
+                          <button type="button" aria-label="Больше" @click="step(i, 1)"><Plus aria-hidden="true" /></button>
+                        </div>
+                        <button v-if="i.per_pc && autoQty(i) > 0 && qty[i.code] !== autoQty(i)" type="button" class="all-pc" @click="setQty(i.code, autoQty(i))">{{ OVER[i.code] ? `на ${autoQty(i)} ПК сверх ${OVER[i.code]}` : `на все ${pcs} ПК` }}</button>
+                      </template>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Tariff -->
+        <section class="card">
+          <h2><span class="num">4</span>Абонентское обслуживание</h2>
+          <div class="tariffs">
+            <button v-for="tr in tariffs" :key="tr.code" type="button" class="tariff" :class="{ on: tariff === tr.code }" :aria-pressed="tariff === tr.code" @click="tariff = tr.code">
+              <span v-if="recommended === tr.code" class="reco"><Sparkles aria-hidden="true" />Подходит для {{ pcs }} ПК</span>
+              <span class="t-name">{{ tr.name }}<i class="radio"><Check v-if="tariff === tr.code" aria-hidden="true" /></i></span>
+              <span class="t-price">{{ usd(monthlyOf(tr)) }}<small>/мес</small></span>
+              <span class="t-uzs">≈ {{ uzs(toUzs(monthlyOf(tr))) }}</span>
+              <span class="t-formula">{{ usd(tr.base_usd) }} за клуб + {{ usd(tr.per_pc_usd) }} × {{ pcs || 0 }} ПК</span>
+              <ul><li v-for="f in tr.features" :key="f"><Check aria-hidden="true" />{{ f }}</li></ul>
+            </button>
+            <button type="button" class="tariff none" :class="{ on: tariff === null }" :aria-pressed="tariff === null" @click="tariff = null">
+              <span class="t-name">Без абонентки<i class="radio"><Check v-if="tariff === null" aria-hidden="true" /></i></span>
+              <span class="t-price">$0<small>/мес</small></span>
+              <span class="t-formula">Только работы по прайсу — без скидки {{ subscriberPct }}% и бесплатных обновлений.</span>
+            </button>
+          </div>
         </section>
       </div>
 
@@ -350,14 +351,12 @@ function reset() {
           <p v-if="failed" class="err">Не удалось пересчитать. Проверьте связь — расчёт повторится при следующем изменении.</p>
 
           <template v-if="result && t">
-            <div v-if="result.tariff" class="block">
-              <div class="b-title">Каждый месяц</div>
-              <div class="sline"><span>Тариф «{{ result.tariff.name }}», {{ result.pcs }} ПК</span><b>{{ usd(t.monthly_list) }}</b></div>
-              <div v-if="t.monthly_off" class="sline off"><span>Скидка {{ result.discount }}%</span><b>−{{ usd(t.monthly_off) }}</b></div>
+            <div v-if="result.equipment.lines.length" class="block">
+              <div class="b-title">Оборудование</div>
+              <div class="sline"><span>{{ result.equipment.lines.length }} позиций<small v-if="result.equipment.missing">{{ result.equipment.missing }} — цена по запросу</small></span><b>{{ usd(result.equipment.total) }}</b></div>
             </div>
-
             <div v-if="result.lines.length" class="block">
-              <div class="b-title">Разовые работы</div>
+              <div class="b-title">Работы и услуги</div>
               <div v-for="l in result.lines" :key="l.code" class="sline item">
                 <span>{{ l.name }}<small>{{ l.qty.toLocaleString('ru-RU') }} {{ l.unit }}<template v-if="l.free"> · {{ l.free }}</template><template v-for="n in l.notes" :key="n"> · {{ n }}</template></small></span>
                 <b v-if="l.free" class="free">бесплатно</b>
@@ -367,22 +366,24 @@ function reset() {
               <div v-else-if="t.once_benefits" class="sline off"><span>Бесплатные позиции</span><b>−{{ usd(t.once_benefits) }}</b></div>
               <div v-if="t.once_seller_off" class="sline off"><span>Скидка {{ result.discount }}%</span><b>−{{ usd(t.once_seller_off) }}</b></div>
             </div>
-            <div v-if="result.equipment.lines.length" class="block">
-              <div class="b-title">Оборудование</div>
-              <div class="sline"><span>{{ result.equipment.lines.length }} позиций<small v-if="result.equipment.missing">{{ result.equipment.missing }} — цена по запросу</small></span><b>{{ usd(result.equipment.total) }}</b></div>
+            <div v-if="result.tariff" class="block">
+              <div class="b-title">Каждый месяц</div>
+              <div class="sline"><span>Тариф «{{ result.tariff.name }}», {{ result.pcs }} ПК</span><b>{{ usd(t.monthly_list) }}</b></div>
+              <div v-if="t.monthly_off" class="sline off"><span>Скидка {{ result.discount }}%</span><b>−{{ usd(t.monthly_off) }}</b></div>
             </div>
+
             <p v-if="!result.tariff && !result.lines.length && !result.equipment.lines.length" class="hint">Выберите тариф или добавьте услуги — итог появится здесь.</p>
 
             <div class="discount">
               <div class="d-top"><span>Скидка клиенту</span><span class="d-val"><input v-model.number="discount" type="number" min="0" :max="maxDiscount" step="1" aria-label="Скидка, %" />%</span></div>
               <input v-model.number="discount" class="range" type="range" min="0" :max="maxDiscount" step="1" aria-label="Скидка" :style="{ '--p': (discount / maxDiscount * 100) + '%' }" />
-              <div class="seg small"><button type="button" :class="{ on: scope === 'once' }" @click="scope = 'once'">на разовые работы</button><button type="button" :class="{ on: scope === 'all' }" :disabled="!tariff" @click="scope = 'all'">и на абонентку</button></div>
+              <div class="seg small"><button type="button" :class="{ on: scope === 'once' }" @click="scope = 'once'">на работы</button><button type="button" :class="{ on: scope === 'all' }" :disabled="!tariff" @click="scope = 'all'">и на абонентку</button></div>
             </div>
 
             <div class="totals">
-              <div v-if="result.tariff" class="tot"><span>Каждый месяц</span><b>{{ usd(t.monthly) }}</b><small>≈ {{ uzs(t.monthly_uzs) }}</small></div>
-              <div v-if="result.lines.length" class="tot"><span>Разово{{ t.has_from ? ', от' : '' }}</span><b>{{ usd(t.once) }}</b><small>≈ {{ uzs(t.once_uzs) }}</small></div>
               <div v-if="result.equipment.lines.length" class="tot"><span>Оборудование{{ t.equipment_missing ? ', без поз. по запросу' : '' }}</span><b>{{ usd(t.equipment) }}</b><small>≈ {{ uzs(t.equipment_uzs) }}</small></div>
+              <div v-if="result.lines.length" class="tot"><span>Работы{{ t.has_from ? ', от' : '' }}</span><b>{{ usd(t.once) }}</b><small>≈ {{ uzs(t.once_uzs) }}</small></div>
+              <div v-if="result.tariff" class="tot"><span>Каждый месяц</span><b>{{ usd(t.monthly) }}</b><small>≈ {{ uzs(t.monthly_uzs) }}</small></div>
               <div class="tot first"><span>Первый платёж</span><b>{{ usd(t.first) }}</b><small>≈ {{ uzs(t.first_uzs) }}</small></div>
             </div>
             <p v-if="t.saved > 0" class="saved"><Sparkles aria-hidden="true" />Выгода клиента {{ usd(t.saved) }}<template v-if="freeLines.length"> · бесплатно: {{ freeLines.length }}</template></p>
@@ -448,6 +449,7 @@ function reset() {
 .seg.small button { padding:6px 10px; font-size:12.5px }
 
 .tariffs { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:12px; padding-top:8px }
+.tariff.none { grid-column:1/-1; padding-top:14px; padding-bottom:14px } .tariff.none .t-price { display:none }
 .tariff { position:relative; text-align:left; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; white-space:normal; min-height:0; line-height:1.35; font-weight:400; gap:4px; border:1.5px solid var(--border); border-radius:14px; padding:16px; background:var(--surface); cursor:pointer; font:inherit; color:var(--text); transition:border-color .15s, box-shadow .15s, transform .15s }
 .tariff:hover { border-color:var(--border-strong); transform:translateY(-1px); opacity:1 }
 .tariff.on { border-color:#9bc400; box-shadow:0 0 0 4px rgba(194,246,3,.22) }
@@ -486,14 +488,15 @@ function reset() {
 .svc-body .grp:first-of-type h3 { margin-top:14px }
 .grp h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:16px 0 6px }
 .grp ul { list-style:none; margin:0; padding:0; border:1px solid var(--border); border-radius:12px; overflow:hidden }
-.svc { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:'main price' 'main qty'; column-gap:16px; row-gap:6px; align-items:center; padding:11px 14px; border-top:1px solid var(--border); transition:background .15s }
+.svc { display:grid; grid-template-columns:minmax(0,1fr) auto auto; grid-template-areas:'main price qty'; column-gap:14px; row-gap:6px; align-items:center; padding:11px 14px; border-top:1px solid var(--border); transition:background .15s }
 .svc:first-child { border-top:0 }
 .svc.picked { background:linear-gradient(90deg, rgba(194,246,3,.12), transparent 60%); box-shadow:inset 3px 0 0 #9bc400 }
 .svc-main { grid-area:main; display:flex; flex-direction:column; gap:2px; min-width:0; align-self:center } .svc-main b { font-weight:600; font-size:14.5px }
 .svc-main small { color:var(--muted); font-size:12.5px; line-height:1.35 }
 .tags { display:flex; gap:5px; flex-wrap:wrap; margin-top:3px } .tag { font-size:11px; padding:2px 7px; border-radius:6px; background:var(--hover); color:var(--muted) } .tag.ok { background:var(--success-bg); color:var(--success) }
-.svc-price { grid-area:price; text-align:right; display:flex; flex-direction:row; gap:5px; align-items:baseline; justify-content:flex-end; white-space:nowrap; align-self:end } .svc-price b { font-variant-numeric:tabular-nums; font-size:14.5px } .svc-price small { color:var(--subtle); font-size:12px }
-.svc-qty { grid-area:qty; display:flex; flex-direction:column; align-items:flex-end; gap:4px; align-self:start }
+.svc-price { grid-area:price; text-align:right; display:flex; flex-direction:column; gap:0; align-items:flex-end; white-space:nowrap; align-self:center } .svc-price b { font-variant-numeric:tabular-nums; font-size:14.5px } .svc-price small { color:var(--subtle); font-size:12px }
+.svc-qty { grid-area:qty; display:flex; flex-direction:column; align-items:flex-end; gap:4px; align-self:center }
+.icon-add { width:36px; height:36px; padding:0 !important; justify-content:center; border-radius:10px } .icon-add svg { width:18px !important; height:18px !important }
 .add { min-height:0; display:inline-flex; align-items:center; gap:5px; border:1px solid var(--border); background:var(--surface); border-radius:10px; padding:7px 12px; font:inherit; font-size:13.5px; font-weight:600; cursor:pointer; color:var(--text) }
 .add:hover { border-color:#9bc400; background:rgba(194,246,3,.1) } .add svg { width:15px; height:15px }
 .stepper { display:inline-flex; align-items:center; border:1px solid #9bc400; border-radius:10px; overflow:hidden; background:var(--surface) }
@@ -588,7 +591,7 @@ function reset() {
 @media (max-width:700px) {
   .eq-sizes { grid-template-columns:repeat(3,1fr) } .eq-line { grid-template-columns:1fr auto; } .eq-main { grid-column:1 / -1 }
   .grid { grid-template-columns:1fr } .tariffs { grid-template-columns:1fr }
-  .svc { grid-template-columns:1fr auto; grid-template-areas:'main main' 'price qty' } .svc-price { justify-content:flex-start; align-self:center } .svc-qty { flex-direction:row; align-items:center; align-self:center }
+  .svc { grid-template-columns:1fr auto; grid-template-areas:'main main' 'price qty' } .svc-price { align-items:flex-start; flex-direction:row; gap:5px; align-self:center } .svc-qty { flex-direction:row; align-items:center; align-self:center }
   .card { padding:16px } .chips { margin-left:0 }
 }
 @media (prefers-reduced-motion: reduce) { .tariff, .summary, .save { transition:none } .dot { animation:none } }
