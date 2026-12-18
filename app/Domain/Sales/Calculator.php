@@ -75,7 +75,6 @@ final class Calculator
         if ($tariff) foreach ($lines as $code => $l) if ($items[$code]->free_with_tariff) $free($code, 'входит в тариф');
         $points = $qty('net_point') + ($pcs > 0 ? $pcs : 50) * $qty('pkg_net50');
         if ($points >= (float) $set['net_project_free_points']) $free('net_project', 'при монтаже от '.$set['net_project_free_points'].' точек');
-        if (collect($lines)->contains(fn ($l) => ($l['category'] === 'hardware' && $l['code'] !== 'hw_select') || $l['code'] === 'pkg_seat')) $free('hw_select', 'комплектующие ставим мы');
 
         // Subscriber discount, then the visit credit (counted on works after discounts)
         foreach ($lines as &$l) {

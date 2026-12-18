@@ -53,6 +53,9 @@ final class PriceCatalog
     }
 
     /** code, category, name, unit, usd|null, uzs|null, from, volume rules, discountable, free with tariff, per-PC hint, note */
+    /** Services kept for old quotes but hidden from the calculator: covered by other lines. */
+    public const HIDDEN = ['net_switch', 'net_router', 'srv_game', 'hw_select'];
+
     public static function items(): array
     {
         $vol = [['min' => 20, 'pct' => 15], ['min' => 50, 'pct' => 20]];   // hardware: volume discount

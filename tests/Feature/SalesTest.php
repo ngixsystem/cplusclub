@@ -69,7 +69,7 @@ class SalesTest extends TestCase
             ['code' => 'rep_cleaning', 'qty' => 10]], 'discount' => 10]);
         $this->assertNull($r['tariff']);
         $this->assertSame(4.0, $this->line($r, 'hw_gpu')['unit_price']);                      // $5 − 20% от 50 шт
-        $this->assertSame('комплектующие ставим мы', $this->line($r, 'hw_select')['free']);
+        $this->assertNull(collect($r['lines'])->firstWhere('code', 'hw_select'));               // hidden service is not priced
         $cleaning = $this->line($r, 'rep_cleaning');
         $this->assertSame(140000.0, $cleaning['unit_price']);                                // своя цена от 10 ПК, в сумах
         $this->assertSame(1400000, $cleaning['sum_uzs']);
