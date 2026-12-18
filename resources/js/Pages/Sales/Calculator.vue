@@ -61,7 +61,18 @@ const priced = (l: EqLine) => result.value?.equipment.lines.find(x => x.code ===
 const usd = (v: number) => '$' + v.toLocaleString('ru-RU', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
 const uzs = (v: number) => Math.round(v).toLocaleString('ru-RU') + ' сум';
 const toUzs = (v: number) => Math.round(v * props.rate.rate / 1000) * 1000;
-const priceOf = (i: Item) => i.price_usd !== null ? usd(i.price_usd) : uzs(i.price_uzs ?? 0);
+/* Packages built for a 50-seat club follow the club's size (mirrors PriceCatalog::CLUB_SIZED). */
+const CLUB_SIZED: Record<string, { base: number; name: string; note: string }> = {
+  pkg_net50: { base: 50, name: 'Сеть клуба на {n} мест', note: '{n} точек, шкаф, патч-панели и управляемые коммутаторы под {n} мест, MikroTik, проект' },
+  pkg_soft50: { base: 50, name: 'Запуск ПО клуба на {n} ПК', note: 'CCBoot/iCafeCloud, система управления, топ-20 игр, FACEIT на {n} ПК' },
+};
+const sized = (i: Item) => { const c = CLUB_SIZED[i.code]; return c && pcs.value > 0 ? c : null; };
+const nameOf = (i: Item) => { const c = sized(i); return c ? c.name.replace('{n}', String(pcs.value)) : i.name; };
+const noteOf = (i: Item) => { const c = sized(i); return c ? c.note.replaceAll('{n}', String(pcs.value)) : i.note; };
+const priceOf = (i: Item) => { const c = sized(i); if (i.price_usd === null) return uzs(i.price_uzs ?? 0); return usd(c ? Math.round(i.price_usd * pcs.value / c.base) : i.price_usd); };
+/* Per-PC services follow the PC count: «каждый ПК сверх 50» counts only the PCs above 50. */
+const OVER: Record<string, number> = { srv_diskless_pc: 50, audit_pc: 30 };
+const autoQty = (i: Item, n = pcs.value || 0) => Math.max(0, n - (OVER[i.code] ?? 0));
 const rateDate = new Date(props.rate.date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 
 /* ---------- tariffs (local, instant) ---------- */
@@ -84,7 +95,7 @@ const countIn = (c: string) => props.catalog.filter(i => i.category === c && (qt
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase();
   return props.catalog.filter(i => (cat.value === 'all' || (cat.value === 'picked' ? (qty[i.code] ?? 0) > 0 : i.category === cat.value))
-    && (!q || i.name.toLowerCase().includes(q) || (i.note ?? '').toLowerCase().includes(q)));
+    && (!q || nameOf(i).toLowerCase().includes(q) || (noteOf(i) ?? '').toLowerCase().includes(q)));
 });
 const grouped = computed(() => {
   const out: { key: string; title: string; items: Item[] }[] = [];
@@ -98,7 +109,16 @@ function setQty(code: string, v: number) {
   const n = Math.max(0, Math.min(100000, Math.round((Number.isFinite(v) ? v : 0) * 100) / 100));
   if (n > 0) qty[code] = n; else delete qty[code];
 }
-const add = (i: Item) => setQty(i.code, i.per_pc && pcs.value > 0 ? pcs.value : 1);
+function add(i: Item) {
+  setQty(i.code, i.per_pc && pcs.value > 0 ? Math.max(1, autoQty(i)) : 1);
+  // The turnkey diskless system covers 50 PCs: connect the rest right away.
+  if (i.code === 'srv_diskless' && pcs.value > 50 && !(qty.srv_diskless_pc > 0)) setQty('srv_diskless_pc', pcs.value - 50);
+}
+// When the club's PC count changes, per-PC services set for the old count move to the new one.
+watch(pcs, (n, o) => {
+  for (const i of props.catalog) if (i.per_pc && qty[i.code] > 0 && qty[i.code] === autoQty(i, o || 0)) setQty(i.code, autoQty(i, n || 0));
+  if (qty.srv_diskless > 0) setQty('srv_diskless_pc', Math.max(0, (n || 0) - 50));
+});
 const step = (i: Item, d: number) => setQty(i.code, (qty[i.code] ?? 0) + d);
 const volumeHint = (i: Item) => (i.volume ?? []).map(v => v.pct ? `от ${v.min} шт −${v.pct}%` : `от ${v.min} шт — ${uzs(v.uzs ?? 0)}`).join(' · ');
 
@@ -235,8 +255,8 @@ function reset() {
                 <ul>
                   <li v-for="i in g.items" :key="i.code" class="svc" :class="{ picked: (qty[i.code] ?? 0) > 0 }">
                     <div class="svc-main">
-                      <b>{{ i.name }}</b>
-                      <small v-if="i.note">{{ i.note }}</small>
+                      <b>{{ nameOf(i) }}</b>
+                      <small v-if="noteOf(i)">{{ noteOf(i) }}</small>
                       <span v-if="i.free_with_tariff || volumeHint(i)" class="tags">
                         <span v-if="i.free_with_tariff" class="tag ok">на тарифе бесплатно</span>
                         <span v-if="volumeHint(i)" class="tag">{{ volumeHint(i) }}</span>
@@ -248,10 +268,10 @@ function reset() {
                       <template v-else>
                         <div class="stepper">
                           <button type="button" aria-label="Меньше" @click="step(i, -1)"><Minus aria-hidden="true" /></button>
-                          <input :value="qty[i.code]" type="number" min="0" step="1" inputmode="decimal" :aria-label="'Количество: ' + i.name" @change="setQty(i.code, Number(($event.target as HTMLInputElement).value))" />
+                          <input :value="qty[i.code]" type="number" min="0" step="1" inputmode="decimal" :aria-label="'Количество: ' + nameOf(i)" @change="setQty(i.code, Number(($event.target as HTMLInputElement).value))" />
                           <button type="button" aria-label="Больше" @click="step(i, 1)"><Plus aria-hidden="true" /></button>
                         </div>
-                        <button v-if="i.per_pc && pcs > 0 && qty[i.code] !== pcs" type="button" class="all-pc" @click="setQty(i.code, pcs)">на все {{ pcs }} ПК</button>
+                        <button v-if="i.per_pc && autoQty(i) > 0 && qty[i.code] !== autoQty(i)" type="button" class="all-pc" @click="setQty(i.code, autoQty(i))">{{ OVER[i.code] ? `на ${autoQty(i)} ПК сверх ${OVER[i.code]}` : `на все ${pcs} ПК` }}</button>
                       </template>
                     </div>
                   </li>

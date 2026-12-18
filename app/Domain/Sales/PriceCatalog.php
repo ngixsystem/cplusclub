@@ -34,6 +34,23 @@ final class PriceCatalog
         ];
     }
 
+    /**
+     * Packages priced for a 50-seat club that follow the club's real size: the price scales per seat
+     * and the name and contents name the club's PC count.
+     */
+    public const CLUB_SIZED = [
+        'pkg_net50' => ['base' => 50, 'name' => 'Сеть клуба на {n} мест', 'note' => '{n} точек, шкаф, патч-панели и управляемые коммутаторы под {n} мест, MikroTik, проект'],
+        'pkg_soft50' => ['base' => 50, 'name' => 'Запуск ПО клуба на {n} ПК', 'note' => 'CCBoot/iCafeCloud, система управления, топ-20 игр, FACEIT на {n} ПК'],
+    ];
+
+    /** Unit price, name and note of a club-sized package for $pcs PCs (as-is when no PCs are given). */
+    public static function sized(string $code, float $price, string $name, ?string $note, int $pcs): array
+    {
+        $c = self::CLUB_SIZED[$code] ?? null;
+        if (! $c || $pcs <= 0) return [$price, $name, $note];
+        return [round($price * $pcs / $c['base']), str_replace('{n}', (string) $pcs, $c['name']), str_replace('{n}', (string) $pcs, $c['note'])];
+    }
+
     /** code, category, name, unit, usd|null, uzs|null, from, volume rules, discountable, free with tariff, per-PC hint, note */
     public static function items(): array
     {

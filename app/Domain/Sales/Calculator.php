@@ -49,7 +49,9 @@ final class Calculator
             $it = $items[$code] ?? null;
             if (! $it) continue;
             $inUzs = $it->price_usd === null;
-            $unit = $inUzs ? (float) $it->price_uzs : (float) $it->price_usd;
+            $base = $inUzs ? (float) $it->price_uzs : (float) $it->price_usd;
+            [$base, $name, $note] = PriceCatalog::sized($code, $base, $it->name, $it->note, $pcs);
+            $unit = $base;
             $notes = [];
             // Volume price
             foreach (array_reverse(json_decode((string) $it->volume, true) ?: []) as $v) {
@@ -59,11 +61,11 @@ final class Calculator
                     break;
                 }
             }
-            $list = $q * ($inUzs ? (float) $it->price_uzs : (float) $it->price_usd);
+            $list = $q * $base;
             $sum = round($q * $unit, 2);
-            $lines[$code] = ['code' => $code, 'category' => $it->category, 'name' => $it->name, 'unit' => $it->unit, 'qty' => $q,
+            $lines[$code] = ['code' => $code, 'category' => $it->category, 'name' => $name, 'unit' => $it->unit, 'qty' => $q,
                 'currency' => $inUzs ? 'uzs' : 'usd', 'unit_price' => $unit, 'list' => round($list, 2), 'sum' => $sum,
-                'from' => (bool) $it->from_price, 'note' => $it->note, 'notes' => $notes, 'free' => null, 'discountable' => (bool) $it->discountable];
+                'from' => (bool) $it->from_price, 'note' => $note, 'notes' => $notes, 'free' => null, 'discountable' => (bool) $it->discountable];
         }
 
         // Free items
@@ -71,7 +73,7 @@ final class Calculator
             if (isset($lines[$code])) { $lines[$code]['free'] = $why; $lines[$code]['sum'] = 0.0; $lines[$code]['sub_off'] = 0.0; }
         };
         if ($tariff) foreach ($lines as $code => $l) if ($items[$code]->free_with_tariff) $free($code, 'входит в тариф');
-        $points = $qty('net_point') + 50 * $qty('pkg_net50');
+        $points = $qty('net_point') + ($pcs > 0 ? $pcs : 50) * $qty('pkg_net50');
         if ($points >= (float) $set['net_project_free_points']) $free('net_project', 'при монтаже от '.$set['net_project_free_points'].' точек');
         if (collect($lines)->contains(fn ($l) => ($l['category'] === 'hardware' && $l['code'] !== 'hw_select') || $l['code'] === 'pkg_seat')) $free('hw_select', 'комплектующие ставим мы');
 

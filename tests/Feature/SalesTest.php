@@ -34,6 +34,19 @@ class SalesTest extends TestCase
         $this->assertSame(5028000, $r['totals']['first_uzs']);                               // × 12 000, до тысяч
     }
 
+    public function test_club_packages_follow_the_pc_count(): void
+    {
+        $r = $this->calc(['pcs' => 100, 'lines' => [['code' => 'pkg_net50', 'qty' => 1], ['code' => 'pkg_soft50', 'qty' => 1], ['code' => 'net_project', 'qty' => 1]]]);
+        $l = collect($r['lines'])->keyBy('code');
+        $this->assertSame('Сеть клуба на 100 мест', $l['pkg_net50']['name']);
+        $this->assertEquals(1190, $l['pkg_net50']['list']);                                  // $595 for 50 seats → $1 190 for 100
+        $this->assertSame('Запуск ПО клуба на 100 ПК', $l['pkg_soft50']['name']);
+        $this->assertEquals(1400, $l['pkg_soft50']['list']);
+        $this->assertNotNull($l['net_project']['free']);                                    // 100 points → project free
+        $r = $this->calc(['pcs' => 0, 'lines' => [['code' => 'pkg_net50', 'qty' => 1]]]);
+        $this->assertSame('Сеть клуба на 50 мест', $r['lines'][0]['name']);
+    }
+
     public function test_volume_free_parts_visit_credit_and_seller_discount(): void
     {
         $r = $this->calc(['pcs' => 60, 'lines' => [['code' => 'hw_gpu', 'qty' => 50], ['code' => 'hw_select', 'qty' => 1], ['code' => 'visit_std', 'qty' => 1],
@@ -87,7 +100,7 @@ class SalesTest extends TestCase
         $this->assertSame(8.0, $this->line($this->calc(['pcs' => 1, 'lines' => [['code' => 'net_point', 'qty' => 1]]]), 'net_point')['sum_usd']);
         $this->assertDatabaseCount('price_changes', 1);
 
-        Http::fake(['cbu.uz/*' => Http::response([['Ccy' => 'USD', 'Rate' => '12087.45', 'Date' => '17.12.2026']])]);
+        Http::fake(['cbu.uz/*' => Http::response([['Ccy' => 'USD', 'Rate' => '12087.45', 'Date' => now()->format('d.m.Y')]])]);
         $this->assertSame(12087.45, \App\Domain\Sales\Rates::fetch());
         $this->assertSame(12087.45, \App\Domain\Sales\Rates::current()['rate']);
     }
