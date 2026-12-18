@@ -29,6 +29,20 @@ class TelegramTransport {
         return ['ok'=>$r->successful()&&$r->json('ok')===true,'status'=>$r->status(),'message_id'=>(string)$r->json('result.message_id','')];
     }
 
+    /** A picture with a caption and link buttons under it (status card). @param list<array{0:string,1:string}> $links */
+    public function sendPhoto(TelegramChannel $channel,string $png,string $caption,array $links=[]):array {
+        if(TelegramApi::fake()) return ['ok'=>true,'status'=>200,'message_id'=>'fake-'.bin2hex(random_bytes(6))];
+        $params=['chat_id'=>$channel->chat_id,'caption'=>mb_substr($caption,0,1000)];
+        if($links) $params['reply_markup']=json_encode(['inline_keyboard'=>array_map(fn($l)=>[['text'=>(string)$l[0],'url'=>(string)$l[1]]],$links)],JSON_UNESCAPED_UNICODE);
+        try {
+            $r=Http::connectTimeout(5)->timeout(60)->attach('photo',$png,'status.png',['Content-Type'=>'image/png'])
+                ->post('https://api.telegram.org/bot'.$channel->bot_token.'/sendPhoto',$params);
+        } catch(\Throwable){ return ['ok'=>false,'status'=>null,'ambiguous'=>true]; }
+        if($r->status()===429) return ['ok'=>false,'status'=>429,'retry_after'=>max(1,min(86400,(int)$r->json('parameters.retry_after',60)))];
+        if($r->successful()&&$r->json('ok')===true) \App\Domain\Telegram\ChatLog::bot($channel,null,$r->json('result.message_id'),$caption);
+        return ['ok'=>$r->successful()&&$r->json('ok')===true,'status'=>$r->status(),'message_id'=>(string)$r->json('result.message_id','')];
+    }
+
     /** @return array{ok:bool,bot?:string,chats?:list<array{id:string,title:string,type:string}>,error?:string} */
     public function chats(string $token):array {
         if(TelegramApi::fake()) return ['ok'=>true,'bot'=>'test_bot','chats'=>[['id'=>'-1001234567890','title'=>'Тестовая группа','type'=>'supergroup']]];

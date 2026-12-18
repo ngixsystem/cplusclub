@@ -12,7 +12,7 @@ class DeliverTelegram implements ShouldQueue {
     public function __construct(public int $deliveryId){$this->onQueue('notifications');}
     public function backoff():array {return [10,30,120,600,1800];}
     /** Kinds meant for club staff: they get only the human text, no technical header or payload. */
-    public const PLAIN=['link_down','link_restored','link_ticket','ticket_status','ticket_reply','monthly_report','ticket_rated','daily_digest','cash_anomaly','game_update'];
+    public const PLAIN=['link_down','link_restored','link_ticket','ticket_status','ticket_reply','monthly_report','ticket_rated','daily_digest','cash_anomaly','game_update','steam_status'];
     public static function text(string $kind,int $eventId,string $payload):string {
         $human=json_decode($payload,true)['message']??null;
         if(in_array($kind,self::PLAIN,true)&&is_string($human))return $human;
@@ -46,6 +46,21 @@ class DeliverTelegram implements ShouldQueue {
         }
     }
 
+    /** Steam / CS2 status: a card picture (rendered once per event, kept for retries) with links; plain text if the picture fails. */
+    private static function sendStatus(TelegramTransport $transport,TelegramChannel $channel,object $event):array {
+        $p=json_decode($event->payload,true)?:[];
+        $links=array_values(array_filter((array)($p['links']??[]),fn($l)=>is_array($l)&&isset($l[0],$l[1])&&str_starts_with((string)$l[1],'https://')));
+        $path='status/event-'.$event->id.'.png';
+        try {
+            $disk=\Illuminate\Support\Facades\Storage::disk('local');
+            if(!$disk->exists($path))$disk->put($path,app(\App\Domain\Games\StatusCard::class)->png($p));
+            return $transport->sendPhoto($channel,$disk->get($path),(string)($p['message']??''),$links);
+        } catch(\Throwable $e){
+            \Illuminate\Support\Facades\Log::warning('status card failed',['event'=>$event->id,'error'=>$e->getMessage()]);
+            return $transport->send($channel,(string)($p['message']??'')."\n\n".implode("\n",array_map(fn($l)=>$l[0].': '.$l[1],$links)));
+        }
+    }
+
     public function handle(TelegramTransport $transport):void {
         $lock=Cache::lock('delivery:'.$this->deliveryId,40);
         if(!$lock->get()){ $this->release(10);return; }
@@ -61,7 +76,7 @@ class DeliverTelegram implements ShouldQueue {
             DB::table('deliveries')->where('id',$delivery->id)->update(['attempts'=>$number,'status'=>'sending','next_attempt_at'=>now()->addSeconds(60)]);
             $result=$event->kind==='monthly_deck'
                 ? self::sendDeck($transport,$channel,$event)
-                : $transport->send($channel,self::text($event->kind,$event->id,$event->payload),self::buttons($event->payload));
+                : ($event->kind==='steam_status' ? self::sendStatus($transport,$channel,$event) : $transport->send($channel,self::text($event->kind,$event->id,$event->payload),self::buttons($event->payload)));
             $success=$result['ok'];$delay=$result['retry_after']??min(1800,10*(2**min($number,7)));
             DB::transaction(function()use($delivery,$result,$success,$number,$delay){
                 DB::table('delivery_attempts')->insert(['delivery_id'=>$delivery->id,'number'=>$number,'outcome'=>$success?(config('services.telegram.transport')==='fake'?'fake_sent':'sent'):(!empty($result['ambiguous'])?'unknown_acceptance':'rejected'),'http_status'=>$result['status'],'created_at'=>now()]);

@@ -113,6 +113,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/reports/export',[\App\Http\Controllers\ReportController::class,'export']);
     Route::post('/tickets/{ticket}/work',[\App\Http\Controllers\ReportController::class,'log']);
     Route::get('/updates',[\App\Http\Controllers\UpdatesController::class,'index']);
+    Route::post('/updates/steam-key',[\App\Http\Controllers\UpdatesController::class,'steamKey']);
+    Route::post('/updates/steam-check',[\App\Http\Controllers\UpdatesController::class,'steamCheck'])->middleware('throttle:6,1');
     Route::post('/updates/subscribe',[\App\Http\Controllers\UpdatesController::class,'subscribe']);
     Route::post('/updates/verify',[\App\Http\Controllers\UpdatesController::class,'verify']);
     Route::get('/integrations',[\App\Http\Controllers\IntegrationController::class,'index']);
