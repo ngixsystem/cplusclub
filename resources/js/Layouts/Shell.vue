@@ -7,6 +7,7 @@ import {
     Calculator, FileText, Tags, Wallet,
 } from 'lucide-vue-next';
 import ThemeToggle from '../Components/ThemeToggle.vue';
+import MusicButton from '../Components/MusicButton.vue';
 import BrandLogo from '../Components/BrandLogo.vue';
 
 type User = { id: number; name: string; role: string; avatar_url?: string | null };
@@ -156,6 +157,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
               </div>
               </Transition>
             </div>
+            <MusicButton />
             <ThemeToggle />
             <Link href="/profile" class="avatar" :aria-label="'Профиль: ' + user.name" :title="user.name + ' · ' + (roles[role] || role)">
               <img v-if="user.avatar_url" :src="user.avatar_url" alt="" /><span v-else>{{ user.name.slice(0, 1).toUpperCase() }}</span>
