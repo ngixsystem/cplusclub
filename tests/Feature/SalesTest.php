@@ -34,6 +34,22 @@ class SalesTest extends TestCase
         $this->assertSame(5028000, $r['totals']['first_uzs']);                               // × 12 000, до тысяч
     }
 
+    public function test_quick_start_sizes_for_games_and_growth(): void
+    {
+        $pick = fn (array $p, string $code) => collect($p['lines'])->firstWhere('code', $code)['qty'] ?? 0;
+        $p = \App\Domain\Sales\Equipment::preset(60, 120, 120);             // 60 PCs now, 120 later, 120 games
+        $this->assertSame(150, $p['size']);                                     // server and network for 120
+        $this->assertSame(1, $pick($p, 'mb_z890_godlike'));
+        $this->assertSame(3, $pick($p, 'sw_pxt_48tx'));                         // 136 ports
+        $this->assertSame(3, $pick($p, 'nvme_4tb'));                            // 9 TB of games
+        $this->assertSame(0, $pick($p, 'nvme_2tb'));
+        $this->assertSame(70, $p['points']);                                    // points for 60 PCs now
+        $this->assertSame(4, $pick($p, 'cable_cat6_305'));                      // 70 × 15 m / 305 m
+        $this->assertContains(['code' => 'net_point', 'qty' => 70], $p['works']);
+        $this->assertSame(1, $pick(\App\Domain\Sales\Equipment::preset(30, 20), 'nvme_2tb'));
+        $this->assertEquals(130, DB::table('equipment_items')->where('code', 'cable_cat6_305')->value('price_usd'));
+    }
+
     public function test_club_packages_follow_the_pc_count(): void
     {
         $r = $this->calc(['pcs' => 100, 'lines' => [['code' => 'pkg_net50', 'qty' => 1], ['code' => 'pkg_soft50', 'qty' => 1], ['code' => 'net_project', 'qty' => 1]]]);

@@ -3,6 +3,7 @@ import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { Car, Check, ChevronDown, HardDrive, Info, Cpu, FileText, LayoutGrid, ListChecks, Minus, Network, Package, Plus, RefreshCw, Search, Server, ShieldCheck, Sparkles, Wrench, X } from 'lucide-vue-next';
 import Shell from '../../Layouts/Shell.vue';
+import QuickStart, { type QuickResult } from '../../Components/QuickStart.vue';
 
 type Item = { code: string; category: string; name: string; unit: string; price_usd: number | null; price_uzs: number | null; from: boolean;
   volume: { min: number; pct?: number; uzs?: number }[] | null; free_with_tariff: boolean; per_pc: boolean; note: string | null };
@@ -51,6 +52,16 @@ function setServers(n: number) {
   const k = n / (eq.servers || 1);
   for (const l of eq.lines) if (l.group === 'server') l.qty = Math.max(1, Math.round(l.qty * k));
   eq.servers = n;
+}
+/* ---------- quick start: questions → ready project ---------- */
+const quick = ref<InstanceType<typeof QuickStart> | null>(null);
+async function applyQuick(r: QuickResult) {
+  pcs.value = r.pcs;
+  await nextTick();                                     // let per-PC services follow the new count first
+  tariff.value = r.tariff;
+  const p = r.preset;
+  Object.assign(eq, { on: r.lines.length > 0, size: p.size, servers: p.servers, lines: r.lines.map(l => ({ ...l })), works: p.works, notes: p.notes, ports: p.ports, worksAdded: true });
+  for (const w of r.works) setQty(w.code, Math.max(qty[w.code] ?? 0, w.qty));
 }
 function addWorks() { for (const w of eq.works) setQty(w.code, Math.max(qty[w.code] ?? 0, w.qty)); eq.worksAdded = true; }
 function dropEquipment() { if (confirm('Убрать оборудование из расчёта?')) Object.assign(eq, { on: false, size: null, lines: [], works: [], notes: [], worksAdded: false }); }
@@ -179,6 +190,7 @@ function reset() {
       </div>
       <div class="head-side">
         <span class="rate" :title="rate.source === 'cbu' ? 'Курс Центрального банка Узбекистана' : 'Последний известный курс'"><i></i>1 $ = {{ rate.rate.toLocaleString('ru-RU') }} сум · ЦБ на {{ rateDate }}</span>
+        <button type="button" class="quick-btn" @click="quick?.open()"><Sparkles aria-hidden="true" />Quick start</button>
         <Link href="/sales/quotes" class="button ghost small"><FileText aria-hidden="true" />Мои КП</Link>
       </div>
     </header>
@@ -394,12 +406,15 @@ function reset() {
       <button type="button" class="save small" :disabled="saving" @click="save">КП</button>
     </div>
     <div v-if="sheet" class="scrim" @click="sheet = false"></div>
+    <QuickStart ref="quick" :equipment="equipment" :catalog="catalog" :tariffs="tariffs" :initial-pcs="pcs" @apply="applyQuick" />
   </Shell>
 </template>
 
 <style scoped>
 .head { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:18px }
 .head h1 { margin:0 0 4px } .head p { margin:0; color:var(--muted) }
+.quick-btn { min-height:38px; padding:0 16px; border-radius:11px; border:0; background:#c6f432; color:#111; font-weight:700; display:inline-flex; align-items:center; gap:7px; box-shadow:0 0 0 0 rgba(198,244,50,.5); animation:qpulse 2.6s ease-out 1s 2 } .quick-btn svg { width:16px; height:16px } .quick-btn:hover { filter:brightness(1.05) }
+@keyframes qpulse { 0% { box-shadow:0 0 0 0 rgba(198,244,50,.55) } 100% { box-shadow:0 0 0 14px rgba(198,244,50,0) } }
 .head-side { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
 .head-side .button { display:inline-flex; align-items:center; gap:6px } .head-side svg { width:16px; height:16px }
 .rate { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); border:1px solid var(--border); border-radius:20px; padding:6px 12px; background:var(--surface) }

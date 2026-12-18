@@ -69,6 +69,7 @@ final class Equipment
             ['sw_pxt_24fx', 'switch_core', 'Pixietech', 'PXT-S2790G-24FX', 'L3, оптические порты SFP — ядро: сервер, коммутаторы доступа, роутер. Уточните число портов 10G'],
             ['dac_3m', 'cable', '—', 'Кабель DAC SFP+ 10G, 3 м', 'Сервер, коммутаторы и роутер между собой'],
             ['sfp_rj45_10g', 'cable', '—', 'Модуль SFP+ 10GBase-T', 'Если у сервера 10G RJ45 на плате'],
+            ['cable_cat6_305', 'cable', '—', 'Бухта кабеля Cat6, 305 м', 'Витая пара для прокладки точек сети, ~15 м на место'],
             ['patch_cord', 'cable', '—', 'Патч-корд Cat6, 1 м', 'Патч-панель → коммутатор'],
             ['rack_22u', 'rack', '—', 'Шкаф 19" 22U, 600 × 800', 'До 50 ПК'],
             ['rack_42u', 'rack', '—', 'Шкаф 19" 42U, 600 × 1000', 'От 100 ПК'],
@@ -84,13 +85,15 @@ final class Equipment
     }
 
     /** The ready-made build for a club: equipment lines by group, the matching works and notes. */
-    public static function preset(int $pcs): array
+    public static function preset(int $pcs, ?int $games = null, ?int $future = null): array
     {
         $pcs = max(1, $pcs);
-        $size = collect(self::SIZES)->first(fn ($s) => $s >= $pcs) ?? 200;
+        $target = max($pcs, (int) $future);                  // infrastructure is built for the planned size
+        $size = collect(self::SIZES)->first(fn ($s) => $s >= $target) ?? 200;
         $big = $size >= 150;
         $servers = 1;                                         // CCBoot: one server up to 200 PCs; a reserve is optional
-        $ports = (int) ceil($pcs * 1.1) + 4;                 // PCs + 10% spare + admin, cashier, cameras
+        $ports = (int) ceil($target * 1.1) + 4;              // PCs + 10% spare + admin, cashier, cameras
+        $points = (int) ceil($pcs * 1.1) + 4;                // network points laid now
         $access = max(1, (int) ceil($ports / 48));
         $core = $size >= 100 ? 1 : 0;
         $panels = (int) ceil($ports / 24);
@@ -107,6 +110,16 @@ final class Equipment
             default => ['mb_z890_godlike' => 1, 'cpu_ultra9_285k' => 1, 'cool_tower' => 1, 'ram_32' => 4,               // 128 GB
                 'sys_1tb' => 1, 'img_500' => 1, 'nvme_4tb' => 1, 'nvme_wb_1tb' => 3, 'nvme_save_2tb' => 1],
         };
+        // Game library: ~60 GB a game on average, ~15% headroom for updates.
+        $gameNote = null;
+        if ($games) {
+            $tb = round($games * 0.07, 1);
+            unset($server['nvme_2tb'], $server['nvme_4tb']);
+            [$code, $n] = $tb <= 1.8 ? ['nvme_2tb', 1] : ['nvme_4tb', max(1, (int) ceil($tb / 3.6))];
+            $wb = array_filter($server, fn ($q, $c) => str_starts_with($c, 'nvme_wb') || $c === 'nvme_save_2tb', ARRAY_FILTER_USE_BOTH);
+            $server = array_diff_key($server, $wb) + [$code => $n] + $wb;
+            $gameNote = "Игр: {$games} — примерно {$tb} ТБ с запасом на обновления → ".($n > 1 ? "{$n} × " : '').($code === 'nvme_2tb' ? 'NVMe 2 ТБ' : 'NVMe 4 ТБ').' под игры.';
+        }
         $server += ['nic_x710' => 1, 'case_4u' => 1, 'psu_850' => 1];
         $ram = ['ram_16' => 16, 'ram_32' => 32, 'ram_48' => 48];
         $ramGb = collect($server)->filter(fn ($q, $c) => isset($ram[$c]))->map(fn ($q, $c) => $q * $ram[$c])->sum();
@@ -114,6 +127,7 @@ final class Equipment
         $router = $size <= 50 ? 'rt_rb5009' : ($size <= 150 ? 'rt_ccr2004' : 'rt_ccr2116');
         $uplinks = $big ? 2 : 1;                              // 2 × 10G (LACP) per access switch in big clubs
         $dac = $servers * $tenG + 1 + ($core ? $access * $uplinks : max(0, $access - 1));
+        $spools = max(1, (int) ceil($points * 15 / 305));    // ~15 m to a seat, 305 m spool
 
         $lines = [];
         foreach ($server as $code => $q) $lines[] = ['code' => $code, 'qty' => $q * $servers, 'group' => 'server'];
@@ -121,13 +135,15 @@ final class Equipment
         $lines[] = ['code' => 'sw_pxt_48tx', 'qty' => $access, 'group' => 'network'];
         if ($core) $lines[] = ['code' => 'sw_pxt_24fx', 'qty' => 1, 'group' => 'network'];
         $lines[] = ['code' => 'dac_3m', 'qty' => $dac, 'group' => 'network'];
-        $lines[] = ['code' => 'patch_cord', 'qty' => $panels * 24, 'group' => 'network'];
+        $lines[] = ['code' => 'cable_cat6_305', 'qty' => $spools, 'group' => 'network'];
+        $lines[] = ['code' => 'patch_cord', 'qty' => $points, 'group' => 'network'];
         $lines[] = ['code' => $size <= 50 ? 'rack_22u' : 'rack_42u', 'qty' => 1, 'group' => 'power'];
         $lines[] = ['code' => 'patch_24', 'qty' => $panels, 'group' => 'power'];
         $lines[] = ['code' => 'org_1u', 'qty' => $panels, 'group' => 'power'];
         $lines[] = ['code' => $size <= 50 ? 'ups_1500' : 'ups_3000', 'qty' => $big ? 2 : 1, 'group' => 'power'];
 
-        $works = [['code' => 'srv_diskless', 'qty' => 1], ['code' => 'net_switch_managed', 'qty' => $access + $core], ['code' => 'net_mikrotik', 'qty' => 1],
+        $works = [['code' => 'net_point', 'qty' => $points], ['code' => 'net_project', 'qty' => 1], ['code' => 'srv_diskless', 'qty' => 1],
+            ['code' => 'net_switch_managed', 'qty' => $access + $core], ['code' => 'net_mikrotik', 'qty' => 1],
             ['code' => 'net_rack', 'qty' => 1], ['code' => 'net_patch', 'qty' => $panels], ['code' => 'cp_ups', 'qty' => $big ? 2 : 1], ['code' => 'hw_new_pc', 'qty' => $servers]];
         if ($pcs > 50) $works[] = ['code' => 'srv_diskless_pc', 'qty' => $pcs - 50];
 
@@ -135,13 +151,16 @@ final class Equipment
             "Сборка по рекомендациям CCBoot: {$ramGb} ГБ DDR5, отдельные SSD под систему, образ, игры и writeback".($size >= 150 ? ', диск под сохранения' : '').'.',
             "Writeback — {$server[$size <= 50 ? 'nvme_wb_500' : 'nvme_wb_1tb']} отдельных диска без RAID: CCBoot сам распределяет нагрузку. Нужно слотов M.2 на плате: {$m2}.",
             'Сетевая карта 10G — в слот PCIE_1 (x16); '.($tenG > 1 ? 'больше 50 ПК — к коммутатору идут оба порта 10G.' : 'к коммутатору идёт один порт 10G.'),
-            "Портов в сети: {$ports} (ПК + 10% запаса + касса, админ, камеры).",
+            "Точек сети сейчас: {$points} (ПК + 10% запаса + касса, админ, камеры) — кабель: {$spools} бухт по 305 м.",
             $core ? 'Коммутатор ядра соединяет сервер, коммутаторы доступа и роутер по 10G.' : 'Сервер и роутер подключаются к коммутатору по 10G.',
         ];
+        if ($gameNote) $notes[] = $gameNote;
+        if ($target > $pcs) $notes[] = "Сервер, коммутаторы, роутер и шкаф — с запасом на расширение до {$target} ПК (портов {$ports}); точки сети и кабель — на {$pcs} ПК сейчас.";
         if ($big) $notes[] = 'Один сервер тянет до 200 ПК. Для резерва можно добавить второй такой же сервер.';
-        if ($pcs > 200) $notes[] = 'Для клубов больше 200 ПК нужен отдельный проект — сборка показана для 200.';
+        if ($target > 200) $notes[] = 'Для клубов больше 200 ПК нужен отдельный проект — сборка показана для 200.';
 
-        return ['size' => $size, 'pcs' => $pcs, 'servers' => $servers, 'ports' => $ports, 'lines' => $lines, 'works' => $works, 'notes' => $notes];
+        return ['size' => $size, 'pcs' => $pcs, 'target' => $target, 'games' => $games, 'servers' => $servers, 'ports' => $ports, 'points' => $points,
+            'lines' => $lines, 'works' => $works, 'notes' => $notes];
     }
 
     /** Prices equipment lines (no discounts on hardware). */

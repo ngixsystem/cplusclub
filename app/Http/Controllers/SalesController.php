@@ -69,8 +69,8 @@ class SalesController extends Controller
     public function preset(Request $r)
     {
         $this->seller($r);
-        $d = $r->validate(['pcs' => 'required|integer|min:1|max:5000']);
-        return response()->json(Equipment::preset((int) $d['pcs']));
+        $d = $r->validate(['pcs' => 'required|integer|min:1|max:5000', 'games' => 'nullable|integer|min:1|max:2000', 'future' => 'nullable|integer|min:1|max:5000']);
+        return response()->json(Equipment::preset((int) $d['pcs'], isset($d['games']) ? (int) $d['games'] : null, isset($d['future']) ? (int) $d['future'] : null));
     }
 
     private static function rules(): array
