@@ -77,7 +77,13 @@ const eqGroups = computed(() => Object.entries(props.groups).map(([k, title]) =>
 const priced = (l: EqLine) => result.value?.equipment.lines.find(x => x.code === l.code && x.group === l.group);
 
 /* ---------- formatting ---------- */
-const usd = (v: number) => '$' + v.toLocaleString('ru-RU', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const fmtUsd = (v: number) => '$' + v.toLocaleString('ru-RU', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
+/* Display currency: prices are kept in USD; in UZS mode every sum is shown at the CBU rate (to the thousand). */
+const savedCur = (() => { try { return localStorage.getItem('sales.currency'); } catch { return null; } })();
+const cur = ref<'usd' | 'uzs'>(e?.currency === 'uzs' || (!e && savedCur === 'uzs') ? 'uzs' : 'usd');
+watch(cur, v => { try { localStorage.setItem('sales.currency', v); } catch { /* storage may be blocked */ } });
+const usd = (v: number) => cur.value === 'uzs' ? uzs(toUzs(v)) : fmtUsd(v);
+const alt = (v: number) => cur.value === 'uzs' ? fmtUsd(v) : uzs(toUzs(v));
 const uzs = (v: number) => Math.round(v).toLocaleString('ru-RU') + ' сум';
 const toUzs = (v: number) => Math.round(v * props.rate.rate / 1000) * 1000;
 /* Packages built for a 50-seat club follow the club's size (mirrors PriceCatalog::CLUB_SIZED). */
@@ -148,7 +154,7 @@ const failed = ref(false);
 let seq = 0, timer: number | undefined;
 const payload = () => ({ pcs: Math.max(0, Math.round(pcs.value || 0)), city: city.value, tariff: tariff.value,
   lines: Object.entries(qty).filter(([, v]) => v > 0).map(([code, v]) => ({ code, qty: v })),
-  discount: Math.min(props.maxDiscount, Math.max(0, discount.value || 0)), discount_scope: scope.value,
+  discount: Math.min(props.maxDiscount, Math.max(0, discount.value || 0)), discount_scope: scope.value, currency: cur.value,
   equipment: eq.on && eq.lines.length ? { size: eq.size, servers: eq.servers, lines: eq.lines.map(l => ({ code: l.code, qty: l.qty, group: l.group })) } : null });
 const xsrf = () => decodeURIComponent((document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] ?? '');
 async function recalc() {
@@ -352,7 +358,7 @@ function reset() {
               <span v-if="recommended === tr.code" class="reco"><Sparkles aria-hidden="true" />Подходит для {{ pcs }} ПК</span>
               <span class="t-name">{{ tr.name }}<i class="radio"><Check v-if="tariff === tr.code" aria-hidden="true" /></i></span>
               <span class="t-price">{{ usd(monthlyOf(tr)) }}<small>/мес</small></span>
-              <span class="t-uzs">≈ {{ uzs(toUzs(monthlyOf(tr))) }}</span>
+              <span class="t-uzs">≈ {{ alt(monthlyOf(tr)) }}</span>
               <span class="t-formula">{{ usd(tr.base_usd) }} за клуб + {{ usd(tr.per_pc_usd) }} × {{ pcs || 0 }} ПК</span>
               <ul><li v-for="f in tr.features" :key="f"><Check aria-hidden="true" />{{ f }}</li></ul>
             </button>
@@ -366,9 +372,9 @@ function reset() {
       </div>
 
       <!-- Summary -->
-      <aside class="summary" :class="{ open: sheet }" aria-label="Итог">
+      <aside class="summary" :class="{ open: sheet, uzs: cur === 'uzs' }" aria-label="Итог">
         <div class="sum-card">
-          <div class="sum-head"><h2>Итог</h2><span v-if="loading" class="dot" aria-label="Считаем"></span><button type="button" class="close-sheet" aria-label="Свернуть" @click="sheet = false"><ChevronDown aria-hidden="true" /></button></div>
+          <div class="sum-head"><h2>Итог</h2><div class="cur" role="group" aria-label="Валюта"><button type="button" :class="{ on: cur === 'usd' }" :aria-pressed="cur === 'usd'" @click="cur = 'usd'">USD</button><button type="button" :class="{ on: cur === 'uzs' }" :aria-pressed="cur === 'uzs'" @click="cur = 'uzs'">UZS</button></div><span v-if="loading" class="dot" aria-label="Считаем"></span><button type="button" class="close-sheet" aria-label="Свернуть" @click="sheet = false"><ChevronDown aria-hidden="true" /></button></div>
           <p v-if="failed" class="err">Не удалось пересчитать. Проверьте связь — расчёт повторится при следующем изменении.</p>
 
           <template v-if="result && t">
@@ -402,10 +408,10 @@ function reset() {
             </div>
 
             <div class="totals">
-              <div v-if="result.equipment.lines.length" class="tot"><span>Оборудование{{ t.equipment_missing ? ', без поз. по запросу' : '' }}</span><b>{{ usd(t.equipment) }}</b><small>≈ {{ uzs(t.equipment_uzs) }}</small></div>
-              <div v-if="result.lines.length" class="tot"><span>Работы{{ t.has_from ? ', от' : '' }}</span><b>{{ usd(t.once) }}</b><small>≈ {{ uzs(t.once_uzs) }}</small></div>
-              <div v-if="result.tariff" class="tot"><span>Каждый месяц</span><b>{{ usd(t.monthly) }}</b><small>≈ {{ uzs(t.monthly_uzs) }}</small></div>
-              <div class="tot first"><span>Первый платёж</span><b>{{ usd(t.first) }}</b><small>≈ {{ uzs(t.first_uzs) }}</small></div>
+              <div v-if="result.equipment.lines.length" class="tot"><span>Оборудование{{ t.equipment_missing ? ', без поз. по запросу' : '' }}</span><b>{{ usd(t.equipment) }}</b><small>≈ {{ alt(t.equipment) }}</small></div>
+              <div v-if="result.lines.length" class="tot"><span>Работы{{ t.has_from ? ', от' : '' }}</span><b>{{ usd(t.once) }}</b><small>≈ {{ alt(t.once) }}</small></div>
+              <div v-if="result.tariff" class="tot"><span>Каждый месяц</span><b>{{ usd(t.monthly) }}</b><small>≈ {{ alt(t.monthly) }}</small></div>
+              <div class="tot first"><span>Первый платёж</span><b>{{ usd(t.first) }}</b><small>≈ {{ alt(t.first) }}</small></div>
             </div>
             <p v-if="t.saved > 0" class="saved"><Sparkles aria-hidden="true" />Выгода клиента {{ usd(t.saved) }}<template v-if="freeLines.length"> · бесплатно: {{ freeLines.length }}</template></p>
           </template>
@@ -428,7 +434,7 @@ function reset() {
       <button type="button" class="save small" :disabled="saving" @click="save">КП</button>
     </div>
     <div v-if="sheet" class="scrim" @click="sheet = false"></div>
-    <QuickStart ref="quick" :equipment="equipment" :catalog="catalog" :tariffs="tariffs" :initial-pcs="pcs" @apply="applyQuick" />
+    <QuickStart ref="quick" :equipment="equipment" :catalog="catalog" :tariffs="tariffs" :initial-pcs="pcs" :currency="cur" :rate="rate.rate" @apply="applyQuick" />
   </Shell>
 </template>
 
@@ -446,6 +452,9 @@ function reset() {
 .steps { display:flex; flex-direction:column; gap:16px; min-width:0 }
 .card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-card); padding:20px }
 .card h2 { display:flex; align-items:center; gap:10px; margin:0 0 16px; font-size:17px }
+.cur { margin-left:auto; display:inline-flex; padding:2px; border-radius:9px; background:var(--hover); border:1px solid var(--border) }
+.cur button { min-height:0; padding:4px 9px; border:0; border-radius:7px; background:transparent; color:var(--muted); font-size:12px; font-weight:600; letter-spacing:.02em }
+.cur button.on { background:var(--surface); color:var(--text); box-shadow:0 1px 2px rgba(0,0,0,.25) }
 .pill { margin-left:4px; min-width:22px; height:22px; padding:0 7px; border-radius:11px; background:#c2f603; color:#09090b; font-size:12px; display:inline-grid; place-items:center }
 
 .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px }
@@ -548,6 +557,7 @@ function reset() {
 .discount .range::-moz-range-thumb { width:16px; height:16px; border-radius:50%; background:#09090b; border:3px solid #c2f603 }
 .discount .range:focus-visible { box-shadow:0 0 0 3px var(--ring) !important }
 .totals { display:flex; flex-direction:column; gap:8px }
+.summary.uzs .tot b { font-size:17px; white-space:nowrap }
 .tot { display:grid; grid-template-columns:1fr auto; align-items:baseline; padding:10px 12px; border-radius:12px; background:var(--hover) }
 .tot span { font-size:13px; color:var(--muted) } .tot b { font-size:20px; font-variant-numeric:tabular-nums; letter-spacing:-.02em } .tot small { grid-column:1 / -1; text-align:right; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
 .tot.first { background:#09090b; color:#fafafa } .tot.first span, .tot.first small { color:#a1a1aa } .tot.first b { color:#c2f603; font-size:26px }

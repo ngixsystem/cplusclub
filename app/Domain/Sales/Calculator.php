@@ -114,7 +114,7 @@ final class Calculator
         $eq += ['size' => isset($eqIn['size']) ? (int) $eqIn['size'] : null, 'servers' => isset($eqIn['servers']) ? max(1, (int) $eqIn['servers']) : null];
 
         return [
-            'rate' => $rate, 'pcs' => $pcs, 'city' => ($in['city'] ?? 'tashkent') === 'region' ? 'region' : 'tashkent',
+            'rate' => $rate, 'currency' => ($in['currency'] ?? 'usd') === 'uzs' ? 'uzs' : 'usd', 'pcs' => $pcs, 'city' => ($in['city'] ?? 'tashkent') === 'region' ? 'region' : 'tashkent',
             'tariff' => $tariff ? ['code' => $tariff->code, 'name' => $tariff->name, 'base_usd' => (float) $tariff->base_usd, 'per_pc_usd' => (float) $tariff->per_pc_usd,
                 'features' => json_decode($tariff->features, true)] : null,
             'discount' => $discount, 'discount_scope' => $scope, 'subscriber_pct' => $subPct,

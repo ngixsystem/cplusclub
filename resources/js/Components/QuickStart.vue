@@ -14,7 +14,7 @@ type EqLine = { code: string; qty: number; group: 'server' | 'network' | 'power'
 type Preset = { size: number; pcs: number; target: number; servers: number; ports: number; points: number; lines: EqLine[]; works: { code: string; qty: number }[]; notes: string[] };
 export type QuickResult = { pcs: number; tariff: string | null; preset: Preset; lines: EqLine[]; works: { code: string; qty: number }[] };
 
-const props = defineProps<{ equipment: EqItem[]; catalog: Item[]; tariffs: Tariff[]; initialPcs: number }>();
+const props = defineProps<{ equipment: EqItem[]; catalog: Item[]; tariffs: Tariff[]; initialPcs: number; currency?: 'usd' | 'uzs'; rate?: number }>();
 const emit = defineEmits<{ apply: [QuickResult] }>();
 
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -34,7 +34,7 @@ function open() {
 }
 defineExpose({ open });
 
-const usd = (v: number) => '$' + Math.round(v).toLocaleString('ru-RU');
+const usd = (v: number) => props.currency === 'uzs' && props.rate ? (Math.round(v * props.rate / 1000) * 1000).toLocaleString('ru-RU') + ' сум' : '$' + Math.round(v).toLocaleString('ru-RU');
 const eqItem = (code: string) => props.equipment.find(i => i.code === code);
 const svc = (code: string) => props.catalog.find(i => i.code === code);
 

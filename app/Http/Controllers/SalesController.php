@@ -81,7 +81,7 @@ class SalesController extends Controller
             'equipment.lines.*.group' => 'nullable|in:server,network,power',
             'pcs' => 'required|integer|min:0|max:5000', 'city' => 'nullable|in:tashkent,region', 'tariff' => 'nullable|string|max:30',
             'lines' => 'nullable|array|max:200', 'lines.*.code' => 'required|string|max:40', 'lines.*.qty' => 'required|numeric|min:0|max:100000',
-            'discount' => 'nullable|numeric|min:0|max:100', 'discount_scope' => 'nullable|in:once,all',
+            'discount' => 'nullable|numeric|min:0|max:100', 'discount_scope' => 'nullable|in:once,all', 'currency' => 'nullable|in:usd,uzs',
         ];
     }
 
@@ -100,7 +100,7 @@ class SalesController extends Controller
         ], ['client_name.required' => 'Укажите название клуба или клиента.']);
         $max = (float) Calculator::settings()['max_discount'];
         abort_if(($d['discount'] ?? 0) > $max, 422, "Скидка больше {$max}% не разрешена.");
-        $input = collect($d)->only(['pcs', 'city', 'tariff', 'lines', 'discount', 'discount_scope', 'equipment'])->all();
+        $input = collect($d)->only(['pcs', 'city', 'tariff', 'lines', 'discount', 'discount_scope', 'equipment', 'currency'])->all();
         $res = $calc->price($input);
         abort_if(! $res['lines'] && ! $res['tariff'] && ! $res['equipment']['lines'], 422, 'Добавьте тариф, услугу или оборудование.');
         $row = ['client_name' => trim($d['client_name']), 'contact_name' => $d['contact_name'] ?? null, 'phone' => $d['phone'] ?? null,

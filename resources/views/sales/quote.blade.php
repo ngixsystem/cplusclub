@@ -4,7 +4,11 @@
     $date = \Illuminate\Support\Carbon::parse($q['created_at'])->timezone('Asia/Tashkent');
     $until = \Illuminate\Support\Carbon::parse($q['valid_until']);
     $groups = collect($r['lines'])->groupBy('category');
-    $price = fn ($l) => $l['currency'] === 'uzs' ? F::uzs($l['unit_price']) : F::usd($l['unit_price']);
+    // Sums are kept in USD; a quote made in sum shows them at its CBU rate, rounded to the thousand.
+    $inUzs = ($r['currency'] ?? 'usd') === 'uzs';
+    $m = fn ($v) => $inUzs ? F::uzs(round((float) $v * $r['rate'] / 1000) * 1000) : $m((float) $v);
+    $alt = fn ($v) => $inUzs ? $m((float) $v) : F::uzs(round((float) $v * $r['rate'] / 1000) * 1000);
+    $price = fn ($l) => $l['currency'] === 'uzs' ? F::uzs($l['unit_price']) : $m($l['unit_price']);
 @endphp
 <!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><title>{{ $q['number'] }}</title>
@@ -46,7 +50,7 @@ td small { display: block; color: #71717a; font-size: 8pt }
 .totals .main { background: #09090b; color: #fafafa }
 .totals small { display: block; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .05em; color: #71717a }
 .totals .main small { color: #a1a1aa }
-.totals b { display: block; font-size: 17pt; letter-spacing: -.02em; margin-top: 2px }
+.totals b { display: block; font-size: {{ (($q['result']['currency'] ?? 'usd') === 'uzs') ? '13pt' : '17pt' }}; letter-spacing: -.02em; margin-top: 2px; white-space: nowrap }
 .totals .main b { color: #c2f603 }
 .totals span { font-size: 9pt; color: #52525b } .totals .main span { color: #d4d4d8 }
 .saved { margin-top: 10px; font-size: 9.5pt; color: #4d7c0f }
@@ -75,8 +79,8 @@ td small { display: block; color: #71717a; font-size: 8pt }
         <tr><td colspan="4"><h3>{{ $eqTitles[$g] ?? $g }}@if($g === 'server' && ($eq['servers'] ?? 1) > 1) × {{ $eq['servers'] }}@endif</h3></td></tr>
         @foreach($lines as $l)
           <tr><td>{{ $l['brand'] !== '—' ? $l['brand'].' ' : '' }}{{ $l['model'] }}@if($l['specs'])<small>{{ $l['specs'] }}</small>@endif</td>
-            <td class="n">{{ $l['qty'] }} шт</td><td class="n">{{ $l['unit_price'] ? F::usd($l['unit_price']) : '—' }}</td>
-            <td class="n">{!! $l['sum_usd'] !== null ? e(F::usd($l['sum_usd'])) : '<span style="color:#b45309">по запросу</span>' !!}</td></tr>
+            <td class="n">{{ $l['qty'] }} шт</td><td class="n">{{ $l['unit_price'] ? $m($l['unit_price']) : '—' }}</td>
+            <td class="n">{!! $l['sum_usd'] !== null ? e($m($l['sum_usd'])) : '<span style="color:#b45309">по запросу</span>' !!}</td></tr>
         @endforeach
       @endforeach
       </tbody>
@@ -95,17 +99,17 @@ td small { display: block; color: #71717a; font-size: 8pt }
             <td>{{ $l['name'] }}@if($l['free'])<small class="free">Бесплатно — {{ $l['free'] }}</small>@endif @foreach($l['notes'] as $n)<small>{{ $n }}</small>@endforeach @if($l['note'] && !$l['free'])<small>{{ $l['note'] }}</small>@endif</td>
             <td class="n">{{ F::qty($l['qty']) }} {{ $l['unit'] }}</td>
             <td class="n">{{ $l['from'] ? 'от ' : '' }}{{ $price($l) }}</td>
-            <td class="n">@if($l['free'])<span class="free">0</span>@else @if($l['sub_off'] > 0)<span class="old">{{ F::usd($l['list_usd']) }}</span>@endif{{ F::usd($l['sum_usd']) }}@endif</td>
+            <td class="n">@if($l['free'])<span class="free">0</span>@else @if($l['sub_off'] > 0)<span class="old">{{ $m($l['list_usd']) }}</span>@endif{{ $m($l['sum_usd']) }}@endif</td>
           </tr>
         @endforeach
       @endforeach
       @if($r['subscriber_pct'] > 0 && $t['once_benefits'] > 0)
-        <tr><td colspan="3" class="free">Скидка {{ F::qty($r['subscriber_pct']) }}% клиентам на тарифе и бесплатные позиции</td><td class="n free">−{{ F::usd($t['once_benefits']) }}</td></tr>
+        <tr><td colspan="3" class="free">Скидка {{ F::qty($r['subscriber_pct']) }}% клиентам на тарифе и бесплатные позиции</td><td class="n free">−{{ $m($t['once_benefits']) }}</td></tr>
       @elseif($t['once_benefits'] > 0)
-        <tr><td colspan="3" class="free">Бесплатные позиции</td><td class="n free">−{{ F::usd($t['once_benefits']) }}</td></tr>
+        <tr><td colspan="3" class="free">Бесплатные позиции</td><td class="n free">−{{ $m($t['once_benefits']) }}</td></tr>
       @endif
       @if($t['once_seller_off'] > 0)
-        <tr><td colspan="3" class="free">Скидка {{ F::qty($r['discount']) }}%</td><td class="n free">−{{ F::usd($t['once_seller_off']) }}</td></tr>
+        <tr><td colspan="3" class="free">Скидка {{ F::qty($r['discount']) }}%</td><td class="n free">−{{ $m($t['once_seller_off']) }}</td></tr>
       @endif
       </tbody>
     </table>
@@ -114,21 +118,21 @@ td small { display: block; color: #71717a; font-size: 8pt }
   @if($r['tariff'])
     <h2>Абонентское обслуживание</h2>
     <div class="tariff">
-      <div class="price"><span>Тариф «{{ $r['tariff']['name'] }}»</span><b>{{ F::usd($t['monthly']) }}<span style="font-size:10pt;font-weight:500"> / мес</span></b>
-        <span>{{ F::usd($r['tariff']['base_usd']) }} за клуб + {{ F::usd($r['tariff']['per_pc_usd']) }} × {{ $r['pcs'] }} ПК</span>
-        @if($t['monthly_off'] > 0)<br><span class="free">скидка {{ F::qty($r['discount']) }}%: −{{ F::usd($t['monthly_off']) }}</span>@endif
+      <div class="price"><span>Тариф «{{ $r['tariff']['name'] }}»</span><b>{{ $m($t['monthly']) }}<span style="font-size:10pt;font-weight:500"> / мес</span></b>
+        <span>{{ $m($r['tariff']['base_usd']) }} за клуб + {{ $m($r['tariff']['per_pc_usd']) }} × {{ $r['pcs'] }} ПК</span>
+        @if($t['monthly_off'] > 0)<br><span class="free">скидка {{ F::qty($r['discount']) }}%: −{{ $m($t['monthly_off']) }}</span>@endif
       </div>
       <ul>@foreach($r['tariff']['features'] as $f)<li>{{ $f }}</li>@endforeach</ul>
     </div>
   @endif
 
   <div class="totals">
-    @if($eq && count($eq['lines']))<div><small>Оборудование</small><b>{{ F::usd($t['equipment'] ?? 0) }}</b><span>≈ {{ F::uzs($t['equipment_uzs'] ?? 0) }}@if(($t['equipment_missing'] ?? 0) > 0) · {{ $t['equipment_missing'] }} поз. по запросу@endif</span></div>@endif
-    @if(count($r['lines']))<div><small>Работы{{ $t['has_from'] ? ', от' : '' }}</small><b>{{ F::usd($t['once']) }}</b><span>≈ {{ F::uzs($t['once_uzs']) }}</span></div>@endif
-    @if($r['tariff'])<div><small>Каждый месяц</small><b>{{ F::usd($t['monthly']) }}</b><span>≈ {{ F::uzs($t['monthly_uzs']) }}</span></div>@endif
-    <div class="main"><small>Первый платёж</small><b>{{ F::usd($t['first']) }}</b><span>≈ {{ F::uzs($t['first_uzs']) }}</span></div>
+    @if($eq && count($eq['lines']))<div><small>Оборудование</small><b>{{ $m($t['equipment'] ?? 0) }}</b><span>≈ {{ $alt($t['equipment'] ?? 0) }}@if(($t['equipment_missing'] ?? 0) > 0) · {{ $t['equipment_missing'] }} поз. по запросу@endif</span></div>@endif
+    @if(count($r['lines']))<div><small>Работы{{ $t['has_from'] ? ', от' : '' }}</small><b>{{ $m($t['once']) }}</b><span>≈ {{ $alt($t['once']) }}</span></div>@endif
+    @if($r['tariff'])<div><small>Каждый месяц</small><b>{{ $m($t['monthly']) }}</b><span>≈ {{ $alt($t['monthly']) }}</span></div>@endif
+    <div class="main"><small>Первый платёж</small><b>{{ $m($t['first']) }}</b><span>≈ {{ $alt($t['first']) }}</span></div>
   </div>
-  @if($t['saved'] > 0)<div class="saved">Ваша выгода по этому предложению: {{ F::usd($t['saved']) }}</div>@endif
+  @if($t['saved'] > 0)<div class="saved">Ваша выгода по этому предложению: {{ $m($t['saved']) }}</div>@endif
   @if($q['comment'])<div class="comment">{{ $q['comment'] }}</div>@endif
 
   <div class="terms"><b>Условия</b><ul>@foreach($q['terms'] as $term)<li>{{ $term }}</li>@endforeach @if($t['has_from'])<li>Позиции «от» уточняются после осмотра на месте.</li>@endif</ul></div>

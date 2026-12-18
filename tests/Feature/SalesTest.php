@@ -59,6 +59,8 @@ class SalesTest extends TestCase
         $this->assertSame('Запуск ПО клуба на 100 ПК', $l['pkg_soft50']['name']);
         $this->assertEquals(1400, $l['pkg_soft50']['list']);
         $this->assertNotNull($l['net_project']['free']);                                    // 100 points → project free
+        $this->assertSame('usd', $r['currency']);
+        $this->assertSame('uzs', $this->calc(['pcs' => 10, 'currency' => 'uzs'])['currency']);
         $r = $this->calc(['pcs' => 0, 'lines' => [['code' => 'pkg_net50', 'qty' => 1]]]);
         $this->assertSame('Сеть клуба на 50 мест', $r['lines'][0]['name']);
     }
