@@ -63,6 +63,14 @@ async function applyQuick(r: QuickResult) {
   Object.assign(eq, { on: r.lines.length > 0, size: p.size, servers: p.servers, lines: r.lines.map(l => ({ ...l })), works: p.works, notes: p.notes, ports: p.ports, worksAdded: true });
   for (const w of r.works) setQty(w.code, Math.max(qty[w.code] ?? 0, w.qty));
 }
+/* What each ready build holds — short labels for the size tiles (mirrors Equipment::preset). */
+const sizeTiles = [
+  { n: 30, cpu: 'Ultra 5', ram: '32 ГБ', net: '1 свич', units: 2 },
+  { n: 50, cpu: 'Ultra 5', ram: '64 ГБ', net: '2 свича', units: 3 },
+  { n: 100, cpu: 'Ultra 7', ram: '128 ГБ', net: '3 свича + ядро', units: 4 },
+  { n: 150, cpu: 'Ultra 9', ram: '128 ГБ', net: '4 свича + ядро', units: 5 },
+  { n: 200, cpu: 'Ultra 9', ram: '128 ГБ', net: '5 свичей + ядро', units: 6 },
+];
 function addWorks() { for (const w of eq.works) setQty(w.code, Math.max(qty[w.code] ?? 0, w.qty)); eq.worksAdded = true; }
 function dropEquipment() { if (confirm('Убрать оборудование из расчёта?')) Object.assign(eq, { on: false, size: null, lines: [], works: [], notes: [], worksAdded: false }); }
 const eqGroups = computed(() => Object.entries(props.groups).map(([k, title]) => ({ key: k, title, lines: eq.lines.filter(l => l.group === k) })).filter(g => g.lines.length));
@@ -225,10 +233,20 @@ function reset() {
         <!-- 2. Equipment -->
         <section class="card eq-card">
           <h2><span class="num">2</span>Оборудование: сервер и сеть<span v-if="eq.on && eq.servers" class="pill dark">{{ eq.servers }} {{ eq.servers > 1 ? 'сервера' : 'сервер' }}</span></h2>
-          <div v-if="!eq.on" class="eq-empty">
-            <div class="eq-hero"><HardDrive aria-hidden="true" /><div><b>Подберём оборудование под клуб</b><p>Готовая сборка по CCBoot: сервер на MSI Z890 и Intel Core Ultra, Pixietech, MikroTik, шкаф и ИБП. Выберите размер — любую позицию можно заменить.</p></div></div>
-            <div class="eq-sizes">
-              <button v-for="n in sizes" :key="n" type="button" class="size" :class="{ reco: n === sizeFor }" :disabled="eq.loading" @click="loadPreset(n)"><b>{{ n }}</b><span>ПК</span><em v-if="n === sizeFor">для {{ pcs }} ПК</em></button>
+          <div v-if="!eq.on" class="eq-pick">
+            <div class="eq-pick-head">
+              <span class="eq-pick-ico"><Server aria-hidden="true" /></span>
+              <div><b>Готовая сборка под размер клуба</b><p>Сервер по CCBoot на MSI Z890 и Intel Core Ultra, Pixietech, MikroTik, шкаф и ИБП. Любую позицию потом можно заменить.</p></div>
+              <button type="button" class="eq-quick" @click="quick?.open()"><Sparkles aria-hidden="true" />Quick start</button>
+            </div>
+            <div class="eq-tiles" role="list">
+              <button v-for="t in sizeTiles" :key="t.n" type="button" role="listitem" class="eq-tile" :class="{ reco: t.n === sizeFor }" :disabled="eq.loading"
+                :aria-label="`Сборка на ${t.n} ПК: ${t.cpu}, ${t.ram}, ${t.net}`" @click="loadPreset(t.n)">
+                <span class="tile-top"><span class="rack" aria-hidden="true"><i v-for="k in 6" :key="k" :class="{ on: k <= t.units }"></i></span>
+                  <span v-if="t.n === sizeFor" class="tile-pill" title="Подходит под число ПК клуба"><Check aria-hidden="true" /></span></span>
+                <span class="tile-n"><b>{{ t.n }}</b><small>ПК</small></span>
+                <span class="tile-spec"><b>{{ t.cpu }} · {{ t.ram }}</b><span>{{ t.net }}</span></span>
+              </button>
             </div>
           </div>
           <template v-else>
@@ -543,14 +561,26 @@ function reset() {
 .err { color:var(--error); font-size:12.5px; margin:0 }
 .mbar, .scrim { display:none }
 .pill.dark { background:#09090b; color:#c2f603; width:auto; padding:0 9px }
-.eq-empty { display:flex; flex-direction:column; gap:14px }
-.eq-hero { display:flex; gap:14px; align-items:flex-start; padding:16px; border-radius:14px; background:linear-gradient(135deg, rgba(194,246,3,.12), rgba(194,246,3,.02)); border:1px dashed #9bc400 }
-.eq-hero svg { width:28px; height:28px; color:#86ae00; flex:none } .eq-hero p { margin:4px 0 0; color:var(--muted); font-size:13.5px; line-height:1.45 }
-.eq-sizes { display:grid; grid-template-columns:repeat(5,1fr); gap:10px }
-.size { position:relative; flex-direction:column; gap:0; min-height:86px; padding:12px 8px; border-radius:14px; background:var(--surface); color:var(--text); border:1.5px solid var(--border); white-space:normal }
-.size:hover { border-color:#9bc400; opacity:1 } .size b { font-size:26px; letter-spacing:-.02em; line-height:1 } .size span { font-size:12.5px; color:var(--muted) }
-.size em { position:absolute; top:-10px; font-style:normal; font-size:11px; font-weight:700; background:#c2f603; color:#09090b; padding:2px 8px; border-radius:20px }
-.size.reco { border-color:#9bc400; box-shadow:0 0 0 4px rgba(194,246,3,.18) }
+.eq-pick { display:flex; flex-direction:column; gap:14px }
+.eq-pick-head { display:flex; align-items:center; gap:14px }
+.eq-pick-head > div { flex:1; min-width:0 } .eq-pick-head b { font-size:15px } .eq-pick-head p { margin:3px 0 0; color:var(--muted); font-size:13px; line-height:1.45 }
+.eq-pick-ico { width:42px; height:42px; border-radius:12px; display:grid; place-items:center; flex:none; background:color-mix(in srgb, #c6f432 14%, transparent); color:#9bc400 } .eq-pick-ico svg { width:22px; height:22px }
+.eq-quick { min-height:36px; padding:0 14px; border-radius:10px; flex:none; background:transparent; color:var(--text); border:1px solid var(--border); font-weight:600; font-size:13.5px; display:inline-flex; align-items:center; gap:7px }
+.eq-quick svg { width:15px; height:15px; color:#9bc400 } .eq-quick:hover { border-color:#9bc400; background:color-mix(in srgb, #c6f432 8%, transparent) }
+.eq-tiles { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:10px }
+.eq-tile { all:unset; box-sizing:border-box; cursor:pointer; position:relative; display:flex; flex-direction:column; gap:10px; padding:14px 14px 13px; min-width:0;
+  border-radius:16px; border:1.5px solid var(--border); background:var(--surface); transition:border-color .18s, transform .18s, box-shadow .18s, background .18s }
+.eq-tile:hover { border-color:color-mix(in srgb, #9bc400 70%, var(--border)); transform:translateY(-2px); box-shadow:0 10px 24px -14px rgba(0,0,0,.6) }
+.eq-tile:focus-visible { outline:2px solid #c6f432; outline-offset:2px }
+.eq-tile:disabled { opacity:.55; cursor:progress; transform:none }
+.eq-tile.reco { border-color:#9bc400; background:linear-gradient(160deg, color-mix(in srgb, #c6f432 13%, var(--surface)), var(--surface) 70%) }
+.tile-top { display:flex; justify-content:space-between; align-items:flex-start; min-height:22px }
+.rack { display:flex; flex-direction:column-reverse; gap:2px; width:22px; padding:3px; border-radius:5px; border:1px solid var(--border) }
+.rack i { display:block; height:2px; border-radius:2px; background:var(--border) } .rack i.on { background:var(--muted) }
+.eq-tile.reco .rack { border-color:#9bc400 } .eq-tile.reco .rack i.on { background:#9bc400 }
+.tile-pill { width:22px; height:22px; border-radius:50%; background:#c6f432; color:#111; display:grid; place-items:center; box-shadow:0 0 0 4px color-mix(in srgb, #c6f432 22%, transparent) } .tile-pill svg { width:13px; height:13px; stroke-width:3 }
+.tile-n { display:flex; align-items:baseline; gap:5px } .tile-n b { font-size:clamp(22px, 2.2vw, 30px); font-weight:800; letter-spacing:-.03em; line-height:1; font-variant-numeric:tabular-nums } .tile-n small { font-size:13px; color:var(--muted); font-weight:600 }
+.tile-spec { display:flex; flex-direction:column; gap:1px; font-size:12px; line-height:1.4; color:var(--muted); min-width:0 } .tile-spec b { color:var(--text); font-weight:600; font-size:12.5px } .tile-spec > * { overflow:hidden; text-overflow:ellipsis }
 .eq-checks { border:1px solid color-mix(in srgb, var(--warning) 45%, transparent); background:color-mix(in srgb, var(--warning) 8%, transparent); border-radius:12px; padding:10px 14px; display:flex; flex-direction:column; gap:6px }
 .eq-checks b { display:flex; align-items:center; gap:7px; font-size:13.5px } .eq-checks b svg { width:16px; height:16px; color:var(--warning) }
 .eq-checks ul { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px; font-size:13px }
@@ -599,7 +629,7 @@ function reset() {
   .steps { padding-bottom:90px }
 }
 @media (max-width:700px) {
-  .eq-sizes { grid-template-columns:repeat(3,1fr) } .eq-line { grid-template-columns:1fr auto; } .eq-main { grid-column:1 / -1 }
+  .eq-tiles { grid-template-columns:repeat(2, minmax(0,1fr)) } .eq-tile:last-child:nth-child(odd) { grid-column:1 / -1 } .eq-pick-head { flex-wrap:wrap } .eq-quick { width:100%; justify-content:center } .eq-line { grid-template-columns:1fr auto; } .eq-main { grid-column:1 / -1 }
   .grid { grid-template-columns:1fr } .tariffs { grid-template-columns:1fr }
   .svc { grid-template-columns:1fr auto; grid-template-areas:'main main' 'price qty' } .svc-price { align-items:flex-start; flex-direction:row; gap:5px; align-self:center } .svc-qty { flex-direction:row; align-items:center; align-self:center }
   .card { padding:16px } .chips { margin-left:0 }
